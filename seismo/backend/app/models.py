@@ -35,6 +35,15 @@ class UserSession(Base):
     user: Mapped[User] = relationship()
 
 
+class StationGroup(Base):
+    """Группа станций (напр. AGMK, NGMK): на странице «Сейсмостанции» каждая группа показывает только свои станции."""
+    __tablename__ = "station_groups"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(16), unique=True)
+    name: Mapped[str | None] = mapped_column(String(128))
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+
+
 class Station(Base):
     __tablename__ = "stations"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -42,6 +51,7 @@ class Station(Base):
     name: Mapped[str | None] = mapped_column(String(128))
     aliases: Mapped[list[str]] = mapped_column(ARRAY(String(16)), default=list, server_default=text("'{}'"))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    group_id: Mapped[int | None] = mapped_column(ForeignKey("station_groups.id", ondelete="SET NULL"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

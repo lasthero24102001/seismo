@@ -67,7 +67,7 @@ export const api = {
 
 export type Role = "admin" | "operator" | "viewer";
 export interface User { id: number; username: string; full_name: string | null; role: Role; is_active: boolean; created_at?: string; last_login_at?: string | null }
-export interface Station { id: number; code: string; name: string | null; aliases: string[]; is_active: boolean; events_count: number; flagged_count: number; first_date: string | null; last_date: string | null }
+export interface Station { id: number; code: string; name: string | null; aliases: string[]; is_active: boolean; group_code: string | null; events_count: number; flagged_count: number; first_date: string | null; last_date: string | null }
 export interface SeismicEvent {
   id: number; station_code: string; station_name: string | null; source_no: number | null; event_date: string;
   p_phase: string | null; p_time: string | null; s_phase: string | null; s_time: string | null; origin_time: string | null;

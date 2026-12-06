@@ -74,6 +74,7 @@ class StationOut(BaseModel):
     name: str | None
     aliases: list[str]
     is_active: bool
+    group_code: str | None = None
 
 
 class StationStats(StationOut):
@@ -87,12 +88,14 @@ class StationCreate(BaseModel):
     code: str = Field(min_length=2, max_length=8, pattern=r"^[A-Za-z][A-Za-z0-9]+$")
     name: str | None = Field(default=None, max_length=128)
     aliases: list[str] = []
+    group_code: str | None = Field(default=None, max_length=16)
 
 
 class StationUpdate(BaseModel):
     name: str | None = Field(default=None, max_length=128)
     aliases: list[str] | None = None
     is_active: bool | None = None
+    group_code: str | None = Field(default=None, max_length=16)   # null — убрать станцию из группы
 
 
 class EventOut(BaseModel):

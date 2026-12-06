@@ -35,8 +35,8 @@ def clean():
                        "sessions RESTART IDENTITY CASCADE"))
         c.execute(text("DELETE FROM users WHERE username <> 'admin'"))
         c.execute(text("DELETE FROM stations WHERE code NOT IN ('ZAMN','BAYS','KOYT','KULK','PSK','SHRN','SOKH','TVKS')"))
-        c.execute(text("UPDATE stations SET aliases = '{}', name = NULL, is_active = true WHERE code <> 'PSK'"))
-        c.execute(text("UPDATE stations SET aliases = '{PSKM}', name = NULL, is_active = true WHERE code = 'PSK'"))
+        c.execute(text("UPDATE stations SET aliases = '{}', name = NULL, is_active = true, group_id = NULL WHERE code <> 'PSK'"))
+        c.execute(text("UPDATE stations SET aliases = '{PSKM}', name = NULL, is_active = true, group_id = NULL WHERE code = 'PSK'"))
 
 
 @pytest.fixture()
