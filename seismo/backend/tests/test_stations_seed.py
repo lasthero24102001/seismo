@@ -38,9 +38,9 @@ def test_existing_stations_untouched_by_migration(clean):
 
 
 def test_bulk_add_stations(admin):
-    r = admin.post("/api/stations/bulk", json={"codes": "zz1, ZZ2;zz1 BAYS pskm 1BAD TOOLONGCODE\nZZ3"}).json()
+    r = admin.post("/api/stations/bulk", json={"codes": "zz1, ZZ2;zz1 BAYS psk 1BAD TOOLONGCODE\nZZ3"}).json()
     assert r["created"] == ["ZZ1", "ZZ2", "ZZ3"]
-    assert r["skipped"] == [{"code": "BAYS", "station": "BAYS"}, {"code": "PSKM", "station": "PSK"}]   # в т.ч. по алиасу
+    assert r["skipped"] == [{"code": "BAYS", "station": "BAYS"}, {"code": "PSK", "station": "PSKM"}]   # в т.ч. по алиасу
     assert r["invalid"] == ["1BAD", "TOOLONGCODE"]
     codes = [s["code"] for s in admin.get("/api/stations").json()]
     assert {"ZZ1", "ZZ2", "ZZ3"} <= set(codes)

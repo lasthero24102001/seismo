@@ -170,7 +170,7 @@ export default function Stations() {
             <div><Label>Код (как в бюллетене)</Label><Input value={form.code} disabled={!!dlg?.id} onChange={(e) => setForm({ ...form, code: e.target.value })} /></div>
             <div><Label>Название</Label><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
             <div><Label>Группа</Label><GroupSelect value={form.group} onChange={(v) => setForm({ ...form, group: v })} /></div>
-            <div><Label>Алиасы кода в данных (через запятую, напр. PSKM)</Label><Input value={form.aliases} onChange={(e) => setForm({ ...form, aliases: e.target.value })} /></div>
+            <div><Label>Алиасы кода в данных (через запятую, напр. PSK)</Label><Input value={form.aliases} onChange={(e) => setForm({ ...form, aliases: e.target.value })} /></div>
             <div className="flex justify-end gap-2 pt-2"><Button variant="outline" onClick={() => setDlg(null)}>Отмена</Button><Button onClick={save}>Сохранить</Button></div>
           </div>
         </DialogContent>

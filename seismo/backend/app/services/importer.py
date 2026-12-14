@@ -26,19 +26,39 @@ class UploadRejected(Exception):
 
 # ───────────────────────── проверка и сохранение загрузки ─────────────────────────
 
-def suggest_stations(codes: list[str], filename: str) -> list[str]:
-    """Подсказка станции по имени файла (agalik → AGAL). Только подсказка: пользователь подтверждает сам."""
+def suggest_stations(codes: list[str], filename: str, resolve: dict[str, str] | None = None) -> list[str]:
+    """Подсказка станции по имени файла (agalik → AGL). Только подсказка: пользователь подтверждает сам.
+    codes — коды и алиасы; resolve переводит алиас в основной код станции (agal → AGL)."""
     words = {w.upper() for w in re.findall(r"[A-Za-z]{3,8}", Path(filename).stem)}
-    out = [c for c in sorted(codes) if len(c) >= 3 and any(w.startswith(c.upper()) or (len(w) >= 4 and c.upper().startswith(w))
-                                                           for w in words)]
+    out: list[str] = []
+    for c in sorted(codes):
+        if len(c) >= 3 and any(w.startswith(c.upper()) or (len(w) >= 4 and c.upper().startswith(w)) for w in words):
+            main = (resolve or {}).get(c.upper(), c)
+            if main not in out:
+                out.append(main)
     return out[:5]
 
 
-def guess_station(codes: list[str], filename: str) -> str | None:
-    """Уверенное совпадение имени файла со станцией: единственный кандидат и код не короче 4 символов
-    (agalik → AGAL). Короткие коды (NAN, NUR…) только предлагаются, но сами не подставляются."""
-    sug = suggest_stations(codes, filename)
-    return sug[0] if len(sug) == 1 and len(sug[0]) >= 4 else None
+def station_names(stations) -> tuple[list[str], dict[str, str]]:
+    """Все имена станций (код + алиасы) и соответствие имя → основной код."""
+    resolve: dict[str, str] = {}
+    for st in stations:
+        resolve[st.code.upper()] = st.code
+        for a in st.aliases or []:
+            resolve.setdefault(a.upper(), st.code)
+    return sorted(resolve), resolve
+
+
+def guess_station(codes: list[str], filename: str, resolve: dict[str, str] | None = None) -> str | None:
+    """Уверенное совпадение имени файла со станцией: единственный кандидат и имя не короче 4 символов
+    (agalik → AGL через алиас AGAL). Короткие коды (NAN, NUR…) только предлагаются, но сами не подставляются."""
+    sug = suggest_stations(codes, filename, resolve)
+    if len(sug) != 1:
+        return None
+    matched = [c for c in codes if (resolve or {}).get(c.upper(), c) == sug[0]
+               and any(w.startswith(c.upper()) or (len(w) >= 4 and c.upper().startswith(w))
+                       for w in {w.upper() for w in re.findall(r"[A-Za-z]{3,8}", Path(filename).stem)})]
+    return sug[0] if any(len(c) >= 4 for c in matched) else None
 
 
 def safe_name(name: str) -> str:
@@ -149,7 +169,7 @@ def plan_file(db: Session, f: ImportFile) -> FilePlan:
         code, new_station = file_tok, True
         issues.append(IssueDraft("warning", "new_station",
                                  f"Станция {code} (по имени файла) отсутствует в справочнике — будет создана"))
-    elif (guess := guess_station(sorted({st.code for st in lookup.values()}), f.original_name)):
+    elif (guess := guess_station(sorted(lookup), f.original_name, {k: v.code for k, v in lookup.items()})):
         code = guess
         issues.append(IssueDraft("warning", "station_guessed",
                                  f"Станция определена по названию файла «{Path(f.original_name).stem[:40]}» → {code}. "

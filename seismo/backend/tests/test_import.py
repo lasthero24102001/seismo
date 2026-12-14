@@ -11,7 +11,7 @@ from .conftest import SAMPLES, STATIONS, login, sample_files
 # ожидаемые значения получены независимым анализом исходных Excel (docs/ANALYSIS.md)
 EXPECT = {  # код: (строк данных, уникальных)
     "ZAMN": (185, 163), "BAYS": (272, 259), "KOYT": (77, 71), "KULK": (0, 0),
-    "PSK": (104, 99), "SHRN": (421, 416), "SOKH": (196, 189), "TVKS": (44, 37)}
+    "PSKM": (104, 99), "SHRN": (421, 416), "SOKH": (196, 189), "TVKS": (44, 37)}
 
 
 def test_preview_does_not_write_events(admin):
@@ -22,15 +22,15 @@ def test_preview_does_not_write_events(admin):
     with SessionLocal() as db:
         assert db.query(SeismicEvent).count() == 0
     by = {f["station_code"]: f for f in body["files"]}
-    assert set(by) == set(STATIONS)
+    assert set(by) == {"PSKM" if c == "PSK" else c for c in STATIONS}
     for code, (total, uniq) in EXPECT.items():
         f = by[code]
         assert f["rows_total"] == total and f["rows_imported"] == uniq, code
         assert f["rows_total"] == f["rows_imported"] + f["rows_duplicate"] + f["rows_error"]
-    assert by["PSK"]["rows_flagged"] == 99          # все уникальные записи PSK помечены
+    assert by["PSKM"]["rows_flagged"] == 99          # все уникальные записи PSK помечены
     assert by["ZAMN"]["rows_flagged"] >= 1          # A(P)=3380.57
-    assert by["PSK"]["parse_method"] == "excel"
-    assert by["PSK"]["preview"]["rows"][0]["station"] == "PSK"  # PSKM → PSK
+    assert by["PSKM"]["parse_method"] == "excel"
+    assert by["PSKM"]["preview"]["rows"][0]["station"] == "PSKM"  # PSK (имя файла) → PSKM
 
 
 def test_commit_all_8_files_no_loss(loaded):
@@ -58,7 +58,8 @@ def test_values_identical_to_source(loaded):
             for r in parse_excel(SAMPLES / f"{code}_22_10_2026.xlsx").rows:
                 if r.kind != "data":
                     continue
-                e = in_db[(code, record_hash(code, r))]
+                sc = "PSKM" if code == "PSK" else code   # PSK → PSKM
+                e = in_db[(sc, record_hash(sc, r))]
                 assert e.event_date == r.event_date and e.p_time == r.p_time
                 assert e.s_time == r.s_time and e.origin_time == r.origin_time
                 assert (e.p_phase, e.s_phase) == (r.p_phase, r.s_phase)
@@ -135,7 +136,7 @@ def test_unknown_station_is_created(admin):
 
 def test_manual_edit_delete_and_audit(loaded):
     client, _ = loaded
-    ev = client.get("/api/events?stations=PSK&page_size=1").json()["items"][0]
+    ev = client.get("/api/events?stations=PSKM&page_size=1").json()["items"][0]
     assert ev["needs_review"] is True
     r = client.patch(f"/api/events/{ev['id']}", json={"mb": "4.5", "needs_review": False, "review_comment": "проверено"})
     assert r.status_code == 200 and r.json()["mb"] == 4.5 and r.json()["needs_review"] is False

@@ -1,0 +1,554 @@
+diff --git a/seismo/README.md b/seismo/README.md
+index 1a07ea8..a7900a9 100644
+--- a/seismo/README.md
++++ b/seismo/README.md
+@@ -41,6 +41,7 @@ docker compose up -d --build
+ * Новые коды: **Сейсмостанции → «Добавить списком»** (коды через запятую/пробел/новую строку) или по одной.
+ * Станции также создаются автоматически при импорте, если код встретился в данных; для файлов без кода станции её можно задать вручную в предпросмотре.
+ * Станции из заказа (SNGR, YANG, TSHT, SKHM, NZB, NAN, NUR, MAM, QZLS, FRSH, DJAN, BOLG, AGAL, BKHM) добавляются миграциями `0004`/`0005` (`alembic upgrade head`; в Docker — автоматически при старте). Названия задаются в таблице станций.
++* Миграция `0007`: переименование станций AGAL→AGL, BOLG→BLGL, QZLS→KZLS, PSK→PSKM (старый код сохраняется как алиас, данные и группы не затрагиваются, хеши записей пересчитываются) и новые станции BSHR, KHMS, JZAX, PKMR, SHLK, TKXM, NRST (без данных, вне групп).
+ 
+ ## Группы станций (AGMK, NGMK)
+ На странице «Сейсмостанции» сверху три карточки: **AGMK**, **NGMK** и **Все станции**. Группа показывает только свои станции
+diff --git a/seismo/backend/alembic/versions/0007_rename_and_add_stations.py b/seismo/backend/alembic/versions/0007_rename_and_add_stations.py
+new file mode 100644
+index 0000000..3cee143
+--- /dev/null
++++ b/seismo/backend/alembic/versions/0007_rename_and_add_stations.py
+@@ -0,0 +1,107 @@
++"""переименование станций и новые станции
++
++Переименование: AGAL→AGL, BOLG→BLGL, QZLS→KZLS, PSK→PSKM.
++Новые станции (данных пока нет): BSHR, KHMS, JZAX, PKMR, SHLK, TKXM, NRST.
++
++Как переименовываем:
++  * меняется только stations.code — события, группы (AGMK/NGMK), названия остаются привязаны к станции;
++  * старый код попадает в aliases, поэтому файлы/данные со старым кодом (agalik, PSK_...) по-прежнему находят станцию;
++  * новый код убирается из aliases (иначе он дублировал бы основной);
++  * record_hash событий включает код станции → хеши переименованных станций пересчитываются,
++    иначе повторный импорт тех же данных создал бы дубли. Вручную правленные события (updated_at не NULL)
++    сохраняют прежний хеш (их значения изменены относительно источника).
++  * если станция с новым кодом уже есть: без записей — удаляется (пустая ошибочная), с записями — миграция
++    останавливается с понятной ошибкой, ничего не сливая молча.
++Миграция идемпотентна.
++
++Revision ID: 0007
++Revises: 0006
++"""
++import hashlib
++from decimal import Decimal
++
++from alembic import op
++import sqlalchemy as sa
++
++revision = "0007"
++down_revision = "0006"
++branch_labels = None
++depends_on = None
++
++RENAMES = [("AGAL", "AGL"), ("BOLG", "BLGL"), ("QZLS", "KZLS"), ("PSK", "PSKM")]
++NEW_STATIONS = ["BSHR", "KHMS", "JZAX", "PKMR", "SHLK", "TKXM", "NRST"]
++
++# должно совпадать с app/services/parsing.py (record_hash)
++NUM_FIELDS = ["s_minus_p", "r_km", "amp_p", "amp_s", "mb", "ml", "ep_vp", "ep_vs", "ep_vp_vs"]
++
++
++def _norm_time(t) -> str:
++    return "" if t is None else f"{t.hour:02}:{t.minute:02}:{t.second:02}.{t.microsecond // 100000}"
++
++
++def _norm_dec(d) -> str:
++    if d is None:
++        return ""
++    d = Decimal(d).normalize()
++    return "0" if d == 0 else format(d, "f")
++
++
++def _hash(code: str, e) -> str:
++    parts = [code, e.event_date.isoformat() if e.event_date else "", e.p_phase or "",
++             _norm_time(e.p_time), e.s_phase or "", _norm_time(e.s_time), _norm_time(e.origin_time)]
++    parts += [_norm_dec(getattr(e, f)) for f in NUM_FIELDS]
++    return hashlib.sha256("|".join(parts).encode()).hexdigest()
++
++
++def _rehash(conn, station_id: int, code: str) -> None:
++    rows = conn.execute(sa.text(
++        "SELECT id, event_date, p_phase, p_time, s_phase, s_time, origin_time, " + ", ".join(NUM_FIELDS) +
++        " FROM seismic_events WHERE station_id = :s AND updated_at IS NULL"), {"s": station_id}).all()
++    if rows:
++        conn.execute(sa.text("UPDATE seismic_events SET record_hash = :h WHERE id = :i"),
++                     [{"h": _hash(code, r), "i": r.id} for r in rows])
++
++
++def rename_station(conn, old: str, new: str) -> None:
++    st = conn.execute(sa.text("SELECT id FROM stations WHERE code = :c"), {"c": old}).scalar()
++    if st is None:
++        return  # нечего переименовывать (уже сделано или станции нет)
++
++    target = conn.execute(sa.text("SELECT id FROM stations WHERE code = :c"), {"c": new}).scalar()
++    if target is not None:
++        n = conn.execute(sa.text("SELECT count(*) FROM seismic_events WHERE station_id = :i"), {"i": target}).scalar()
++        if n:
++            raise RuntimeError(f"Станция {new} уже существует и содержит {n} записей — слейте {old} и {new} вручную")
++        conn.execute(sa.text("DELETE FROM stations WHERE id = :i"), {"i": target})
++
++    conn.execute(sa.text("""
++        UPDATE stations
++        SET code = :new,
++            aliases = array_append(array_remove(array_remove(aliases, CAST(:new AS varchar(16))),
++                                                CAST(:old AS varchar(16))), CAST(:old AS varchar(16)))
++        WHERE id = :id
++    """), {"old": old, "new": new, "id": st})
++    conn.execute(sa.text("UPDATE import_files SET station_code = :new WHERE station_code = :old"), {"old": old, "new": new})
++    conn.execute(sa.text("UPDATE import_files SET station_hint = :new WHERE station_hint = :old"), {"old": old, "new": new})
++    _rehash(conn, st, new)
++
++
++def add_stations(conn) -> None:
++    conn.execute(sa.text("INSERT INTO stations (code) VALUES (:c) ON CONFLICT (code) DO NOTHING"),
++                 [{"c": c} for c in NEW_STATIONS])
++
++
++def upgrade() -> None:
++    conn = op.get_bind()
++    for old, new in RENAMES:
++        rename_station(conn, old, new)
++    add_stations(conn)
++
++
++def downgrade() -> None:
++    conn = op.get_bind()
++    for old, new in RENAMES:
++        rename_station(conn, new, old)
++    # удаляются только станции без записей — данные не теряются
++    conn.execute(sa.text("DELETE FROM stations WHERE code = ANY(:codes) AND id NOT IN (SELECT station_id FROM seismic_events)"),
++                 {"codes": NEW_STATIONS})
+diff --git a/seismo/backend/app/routers/imports.py b/seismo/backend/app/routers/imports.py
+index 432f9d2..df1b013 100644
+--- a/seismo/backend/app/routers/imports.py
++++ b/seismo/backend/app/routers/imports.py
+@@ -30,7 +30,7 @@ def _batch_out(db: Session, b: ImportBatch, rows: bool = False) -> dict:
+                                   .where(ImportIssue.batch_id == b.id).group_by(ImportIssue.file_id, ImportIssue.severity)):
+         issues_by_file.setdefault(fid, {})[sev] = n
+     previews = importer.batch_rows_preview(db, b) if rows and b.status == "preview" else {}
+-    codes = [c for (c,) in db.execute(select(Station.code))] if any(f.station_code is None for f in b.files) else []
++    codes, resolve = importer.station_names(db.scalars(select(Station)).all()) if any(f.station_code is None for f in b.files) else ([], {})
+     user = db.get(User, b.created_by) if b.created_by else None
+     return {
+         "id": b.id, "status": b.status, "created_at": b.created_at, "committed_at": b.committed_at,
+@@ -38,7 +38,7 @@ def _batch_out(db: Session, b: ImportBatch, rows: bool = False) -> dict:
+         "rows_total": b.rows_total, "rows_imported": b.rows_imported, "rows_duplicate": b.rows_duplicate,
+         "rows_error": b.rows_error, "rows_flagged": b.rows_flagged,
+         "files": [{**_file_out(f), "issue_counts": issues_by_file.get(f.id, {}),
+-                   "station_suggestions": importer.suggest_stations(codes, f.original_name) if f.station_code is None else [],
++                   "station_suggestions": importer.suggest_stations(codes, f.original_name, resolve) if f.station_code is None else [],
+                    **({"preview": previews.get(f.id)} if rows else {})} for f in b.files],
+     }
+ 
+diff --git a/seismo/backend/app/services/importer.py b/seismo/backend/app/services/importer.py
+index 72c20ef..6ac231e 100644
+--- a/seismo/backend/app/services/importer.py
++++ b/seismo/backend/app/services/importer.py
+@@ -26,19 +26,39 @@ class UploadRejected(Exception):
+ 
+ # ───────────────────────── проверка и сохранение загрузки ─────────────────────────
+ 
+-def suggest_stations(codes: list[str], filename: str) -> list[str]:
+-    """Подсказка станции по имени файла (agalik → AGAL). Только подсказка: пользователь подтверждает сам."""
++def suggest_stations(codes: list[str], filename: str, resolve: dict[str, str] | None = None) -> list[str]:
++    """Подсказка станции по имени файла (agalik → AGL). Только подсказка: пользователь подтверждает сам.
++    codes — коды и алиасы; resolve переводит алиас в основной код станции (agal → AGL)."""
+     words = {w.upper() for w in re.findall(r"[A-Za-z]{3,8}", Path(filename).stem)}
+-    out = [c for c in sorted(codes) if len(c) >= 3 and any(w.startswith(c.upper()) or (len(w) >= 4 and c.upper().startswith(w))
+-                                                           for w in words)]
++    out: list[str] = []
++    for c in sorted(codes):
++        if len(c) >= 3 and any(w.startswith(c.upper()) or (len(w) >= 4 and c.upper().startswith(w)) for w in words):
++            main = (resolve or {}).get(c.upper(), c)
++            if main not in out:
++                out.append(main)
+     return out[:5]
+ 
+ 
+-def guess_station(codes: list[str], filename: str) -> str | None:
+-    """Уверенное совпадение имени файла со станцией: единственный кандидат и код не короче 4 символов
+-    (agalik → AGAL). Короткие коды (NAN, NUR…) только предлагаются, но сами не подставляются."""
+-    sug = suggest_stations(codes, filename)
+-    return sug[0] if len(sug) == 1 and len(sug[0]) >= 4 else None
++def station_names(stations) -> tuple[list[str], dict[str, str]]:
++    """Все имена станций (код + алиасы) и соответствие имя → основной код."""
++    resolve: dict[str, str] = {}
++    for st in stations:
++        resolve[st.code.upper()] = st.code
++        for a in st.aliases or []:
++            resolve.setdefault(a.upper(), st.code)
++    return sorted(resolve), resolve
++
++
++def guess_station(codes: list[str], filename: str, resolve: dict[str, str] | None = None) -> str | None:
++    """Уверенное совпадение имени файла со станцией: единственный кандидат и имя не короче 4 символов
++    (agalik → AGL через алиас AGAL). Короткие коды (NAN, NUR…) только предлагаются, но сами не подставляются."""
++    sug = suggest_stations(codes, filename, resolve)
++    if len(sug) != 1:
++        return None
++    matched = [c for c in codes if (resolve or {}).get(c.upper(), c) == sug[0]
++               and any(w.startswith(c.upper()) or (len(w) >= 4 and c.upper().startswith(w))
++                       for w in {w.upper() for w in re.findall(r"[A-Za-z]{3,8}", Path(filename).stem)})]
++    return sug[0] if any(len(c) >= 4 for c in matched) else None
+ 
+ 
+ def safe_name(name: str) -> str:
+@@ -149,7 +169,7 @@ def plan_file(db: Session, f: ImportFile) -> FilePlan:
+         code, new_station = file_tok, True
+         issues.append(IssueDraft("warning", "new_station",
+                                  f"Станция {code} (по имени файла) отсутствует в справочнике — будет создана"))
+-    elif (guess := guess_station(sorted({st.code for st in lookup.values()}), f.original_name)):
++    elif (guess := guess_station(sorted(lookup), f.original_name, {k: v.code for k, v in lookup.items()})):
+         code = guess
+         issues.append(IssueDraft("warning", "station_guessed",
+                                  f"Станция определена по названию файла «{Path(f.original_name).stem[:40]}» → {code}. "
+diff --git a/seismo/backend/tests/conftest.py b/seismo/backend/tests/conftest.py
+index a1be702..08cc4e8 100644
+--- a/seismo/backend/tests/conftest.py
++++ b/seismo/backend/tests/conftest.py
+@@ -34,9 +34,9 @@ def clean():
+         c.execute(text("TRUNCATE seismic_events, import_issues, import_files, import_batches, audit_logs, "
+                        "sessions RESTART IDENTITY CASCADE"))
+         c.execute(text("DELETE FROM users WHERE username <> 'admin'"))
+-        c.execute(text("DELETE FROM stations WHERE code NOT IN ('ZAMN','BAYS','KOYT','KULK','PSK','SHRN','SOKH','TVKS')"))
+-        c.execute(text("UPDATE stations SET aliases = '{}', name = NULL, is_active = true, group_id = NULL WHERE code <> 'PSK'"))
+-        c.execute(text("UPDATE stations SET aliases = '{PSKM}', name = NULL, is_active = true, group_id = NULL WHERE code = 'PSK'"))
++        c.execute(text("DELETE FROM stations WHERE code NOT IN ('ZAMN','BAYS','KOYT','KULK','PSKM','SHRN','SOKH','TVKS')"))
++        c.execute(text("UPDATE stations SET aliases = '{}', name = NULL, is_active = true, group_id = NULL WHERE code <> 'PSKM'"))
++        c.execute(text("UPDATE stations SET aliases = '{PSK}', name = NULL, is_active = true, group_id = NULL WHERE code = 'PSKM'"))
+ 
+ 
+ @pytest.fixture()
+diff --git a/seismo/backend/tests/test_agalik.py b/seismo/backend/tests/test_agalik.py
+index 654486c..ea2bd51 100644
+--- a/seismo/backend/tests/test_agalik.py
++++ b/seismo/backend/tests/test_agalik.py
+@@ -1,4 +1,4 @@
+-"""agalik.xlsx (станция AGAL): нет колонки «Станция»; на части листа дата проставлена ОДИН РАЗ на сутки."""
++"""agalik.xlsx (станция AGL): нет колонки «Станция»; на части листа дата проставлена ОДИН РАЗ на сутки."""
+ import openpyxl
+ 
+ from app.db import SessionLocal
+@@ -32,16 +32,16 @@ def expected_dates():
+ 
+ 
+ def test_station_guessed_from_filename_and_data_reach_the_report(admin):
+-    """Сценарий пользователя: файл agalik.xlsx → станция AGAL определяется сама → импорт → данные в отчёте по AGAL."""
+-    admin.post("/api/stations/bulk", json={"codes": "AGAL"})
++    """Сценарий пользователя: файл agalik.xlsx → станция AGL определяется сама → импорт → данные в отчёте по AGL."""
++    admin.post("/api/stations", json={"code": "AGL", "aliases": ["AGAL"]})   # как после миграции 0007
+     r = admin.post("/api/imports/preview", files=[("files", ("agalik.xlsx", FILE.read_bytes(), "x"))]).json()
+     f = r["files"][0]
+-    assert f["station_code"] == "AGAL" and f["status"] == "preview" and f["rows_total"] == 2463
++    assert f["station_code"] == "AGL" and f["status"] == "preview" and f["rows_total"] == 2463
+     iss = admin.get(f"/api/imports/{r['id']}/issues", params={"file_id": f["id"], "page_size": 50}).json()["items"]
+-    assert any(i["code"] == "station_guessed" and "AGAL" in i["message"] for i in iss)    # пользователь видит, откуда станция
++    assert any(i["code"] == "station_guessed" and "AGL" in i["message"] for i in iss)    # пользователь видит, откуда станция
+     done = admin.post(f"/api/imports/{r['id']}/commit").json()
+     assert done["rows_imported"] > 2000
+-    rep = admin.get("/api/reports", params={"year": 2026, "stations": "AGAL"}).json()       # то, что не находил пользователь
++    rep = admin.get("/api/reports", params={"year": 2026, "stations": "AGL"}).json()       # то, что не находил пользователь
+     assert rep["total"] == done["rows_imported"] > 0 and rep["message"] is None
+ 
+ 
+@@ -61,11 +61,11 @@ def test_cannot_commit_when_nothing_importable(admin):
+ 
+ 
+ def test_full_import_with_manual_station_and_date_restoration(admin):
+-    admin.post("/api/stations/bulk", json={"codes": "AGAL"})
++    admin.post("/api/stations", json={"code": "AGL", "aliases": ["AGAL"]})   # как после миграции 0007
+     r = admin.post("/api/imports/preview", files=[upload()]).json()
+-    r2 = admin.patch(f"/api/imports/{r['id']}/files/{r['files'][0]['id']}", json={"station_code": "AGAL"}).json()
++    r2 = admin.patch(f"/api/imports/{r['id']}/files/{r['files'][0]['id']}", json={"station_code": "AGL"}).json()
+     f = r2["files"][0]
+-    assert f["station_code"] == "AGAL" and f["rows_total"] == 2463 and f["rows_error"] == len(UNRESOLVED)
++    assert f["station_code"] == "AGL" and f["rows_total"] == 2463 and f["rows_error"] == len(UNRESOLVED)
+     admin.post(f"/api/imports/{r['id']}/commit")
+ 
+     exp = expected_dates()
+@@ -84,9 +84,9 @@ def test_full_import_with_manual_station_and_date_restoration(admin):
+ 
+ def test_lost_day_boundary_chain_is_flagged(admin):
+     """Стр. 847: явная дата 05.04, но время «откатилось» (23:18 → 08:00) — граница суток потеряна. Цепочка 847–857 помечена."""
+-    admin.post("/api/stations/bulk", json={"codes": "AGAL"})
++    admin.post("/api/stations", json={"code": "AGL", "aliases": ["AGAL"]})   # как после миграции 0007
+     r = admin.post("/api/imports/preview", files=[upload()]).json()
+-    admin.patch(f"/api/imports/{r['id']}/files/{r['files'][0]['id']}", json={"station_code": "AGAL"})
++    admin.patch(f"/api/imports/{r['id']}/files/{r['files'][0]['id']}", json={"station_code": "AGL"})
+     admin.post(f"/api/imports/{r['id']}/commit")
+     with SessionLocal() as db:
+         flagged = {e.source_row for e in db.query(SeismicEvent).filter(SeismicEvent.review_reasons.any("date_time_order"))}
+@@ -102,7 +102,7 @@ def make_sheet(tmp_path, rows):
+     ws.append(["№", "Станция", "Дата", "P волна", None, "S волна", None, "Время в очаге", "S-P", "R км", "A в мк/с", None, "Mb", "ML"])
+     ws.append([None, None, None, "Фаза", "Время ч.м.с.", "Фаза", "Время ч.м.с.", None, None, None, "P", "S", None, None])
+     for i, (d, p) in enumerate(rows, 1):
+-        ws.append([i, "AGAL", d, "Pg", p, "Sg", "23:59:59,0", "00:00:01,0", 10, 100, 1, 1, 3, 3])
++        ws.append([i, "AGL", d, "Pg", p, "Sg", "23:59:59,0", "00:00:01,0", 10, 100, 1, 1, 3, 3])
+     path = tmp_path / "t.xlsx"; wb.save(path)
+     return parse_excel(path)
+ 
+diff --git a/seismo/backend/tests/test_edit.py b/seismo/backend/tests/test_edit.py
+index d92235e..6e95cf4 100644
+--- a/seismo/backend/tests/test_edit.py
++++ b/seismo/backend/tests/test_edit.py
+@@ -71,7 +71,7 @@ def test_explicit_review_status(loaded):
+     assert r["needs_review"] is True and r["review_reasons"] == ["manual"] and r["review_comment"] == "уточнить у оператора"
+     r = c.patch(f"/api/events/{e['id']}", json={"needs_review": False}).json()
+     assert r["needs_review"] is False and r["review_reasons"] == []
+-    psk = first(c, stations="PSK", needs_review=True)
++    psk = first(c, stations="PSKM", needs_review=True)
+     r = c.patch(f"/api/events/{psk['id']}", json={"needs_review": False}).json()   # «Проверено» вручную
+     assert r["needs_review"] is False and r["review_reasons"] == []
+ 
+@@ -97,7 +97,7 @@ def test_move_event_to_another_station(loaded):
+     after = {s["code"]: s["events_count"] for s in c.get("/api/stations").json()}
+     assert after["SOKH"] == before["SOKH"] - 1 and after["TVKS"] == before["TVKS"] + 1
+     assert c.patch(f"/api/events/{e['id']}", json={"station_code": "NOPE"}).status_code == 422
+-    assert c.patch(f"/api/events/{e['id']}", json={"station_code": "PSKM"}).json()["station_code"] == "PSK"   # алиас
++    assert c.patch(f"/api/events/{e['id']}", json={"station_code": "PSK"}).json()["station_code"] == "PSKM"   # алиас (старый код)
+ 
+ 
+ def test_invalid_input_rejected_and_nothing_changes(loaded):
+diff --git a/seismo/backend/tests/test_import.py b/seismo/backend/tests/test_import.py
+index 0ebcc33..5327ed5 100644
+--- a/seismo/backend/tests/test_import.py
++++ b/seismo/backend/tests/test_import.py
+@@ -11,7 +11,7 @@ from .conftest import SAMPLES, STATIONS, login, sample_files
+ # ожидаемые значения получены независимым анализом исходных Excel (docs/ANALYSIS.md)
+ EXPECT = {  # код: (строк данных, уникальных)
+     "ZAMN": (185, 163), "BAYS": (272, 259), "KOYT": (77, 71), "KULK": (0, 0),
+-    "PSK": (104, 99), "SHRN": (421, 416), "SOKH": (196, 189), "TVKS": (44, 37)}
++    "PSKM": (104, 99), "SHRN": (421, 416), "SOKH": (196, 189), "TVKS": (44, 37)}
+ 
+ 
+ def test_preview_does_not_write_events(admin):
+@@ -22,15 +22,15 @@ def test_preview_does_not_write_events(admin):
+     with SessionLocal() as db:
+         assert db.query(SeismicEvent).count() == 0
+     by = {f["station_code"]: f for f in body["files"]}
+-    assert set(by) == set(STATIONS)
++    assert set(by) == {"PSKM" if c == "PSK" else c for c in STATIONS}
+     for code, (total, uniq) in EXPECT.items():
+         f = by[code]
+         assert f["rows_total"] == total and f["rows_imported"] == uniq, code
+         assert f["rows_total"] == f["rows_imported"] + f["rows_duplicate"] + f["rows_error"]
+-    assert by["PSK"]["rows_flagged"] == 99          # все уникальные записи PSK помечены
++    assert by["PSKM"]["rows_flagged"] == 99          # все уникальные записи PSK помечены
+     assert by["ZAMN"]["rows_flagged"] >= 1          # A(P)=3380.57
+-    assert by["PSK"]["parse_method"] == "excel"
+-    assert by["PSK"]["preview"]["rows"][0]["station"] == "PSK"  # PSKM → PSK
++    assert by["PSKM"]["parse_method"] == "excel"
++    assert by["PSKM"]["preview"]["rows"][0]["station"] == "PSKM"  # PSK (имя файла) → PSKM
+ 
+ 
+ def test_commit_all_8_files_no_loss(loaded):
+@@ -58,7 +58,8 @@ def test_values_identical_to_source(loaded):
+             for r in parse_excel(SAMPLES / f"{code}_22_10_2026.xlsx").rows:
+                 if r.kind != "data":
+                     continue
+-                e = in_db[(code, record_hash(code, r))]
++                sc = "PSKM" if code == "PSK" else code   # PSK → PSKM
++                e = in_db[(sc, record_hash(sc, r))]
+                 assert e.event_date == r.event_date and e.p_time == r.p_time
+                 assert e.s_time == r.s_time and e.origin_time == r.origin_time
+                 assert (e.p_phase, e.s_phase) == (r.p_phase, r.s_phase)
+@@ -135,7 +136,7 @@ def test_unknown_station_is_created(admin):
+ 
+ def test_manual_edit_delete_and_audit(loaded):
+     client, _ = loaded
+-    ev = client.get("/api/events?stations=PSK&page_size=1").json()["items"][0]
++    ev = client.get("/api/events?stations=PSKM&page_size=1").json()["items"][0]
+     assert ev["needs_review"] is True
+     r = client.patch(f"/api/events/{ev['id']}", json={"mb": "4.5", "needs_review": False, "review_comment": "проверено"})
+     assert r.status_code == 200 and r.json()["mb"] == 4.5 and r.json()["needs_review"] is False
+diff --git a/seismo/backend/tests/test_rename_stations.py b/seismo/backend/tests/test_rename_stations.py
+new file mode 100644
+index 0000000..8951aee
+--- /dev/null
++++ b/seismo/backend/tests/test_rename_stations.py
+@@ -0,0 +1,90 @@
++"""Миграция 0007: переименование станций (AGAL→AGL, BOLG→BLGL, QZLS→KZLS, PSK→PSKM) и новые станции."""
++import importlib.util
++
++import pytest
++from sqlalchemy import text
++
++from app.db import engine
++from app.services.parsing import NUM_FIELDS, parse_excel, record_hash
++
++from .conftest import ROOT, SAMPLES
++
++spec = importlib.util.spec_from_file_location("m0007", ROOT / "alembic/versions/0007_rename_and_add_stations.py")
++m7 = importlib.util.module_from_spec(spec)
++spec.loader.exec_module(m7)
++
++
++def first_row():
++    return next(r for r in parse_excel(SAMPLES / "SOKH_22_10_2026.xlsx").rows if r.kind == "data")
++
++
++def add_event(c, sid, code, r, **extra):
++    cols = {"station_id": sid, "event_date": r.event_date, "p_phase": r.p_phase, "p_time": r.p_time,
++            "s_phase": r.s_phase, "s_time": r.s_time, "origin_time": r.origin_time,
++            "record_hash": record_hash(code, r), **{f: r.nums.get(f) for f in NUM_FIELDS}, **extra}
++    c.execute(text(f"INSERT INTO seismic_events ({', '.join(cols)}) VALUES ({', '.join(':' + k for k in cols)})"), cols)
++
++
++def test_lists_match_request():
++    assert m7.RENAMES == [("AGAL", "AGL"), ("BOLG", "BLGL"), ("QZLS", "KZLS"), ("PSK", "PSKM")]
++    assert m7.NEW_STATIONS == ["BSHR", "KHMS", "JZAX", "PKMR", "SHLK", "TKXM", "NRST"]
++
++
++def test_rename_keeps_data_group_and_adds_alias(clean):
++    r = first_row()
++    with engine.begin() as c:
++        gid = c.execute(text("INSERT INTO station_groups (code) VALUES ('GRPT') RETURNING id")).scalar()
++        sid = c.execute(text("INSERT INTO stations (code, name, group_id, aliases) VALUES ('OLDX', 'Имя', :g, '{NEWX}') RETURNING id"),
++                        {"g": gid}).scalar()
++        add_event(c, sid, "OLDX", r)
++        m7.rename_station(c, "OLDX", "NEWX")
++        m7.rename_station(c, "OLDX", "NEWX")                                   # повтор — ничего не меняет
++        st = c.execute(text("SELECT code, name, group_id, aliases FROM stations WHERE id = :i"), {"i": sid}).one()
++        h = c.execute(text("SELECT record_hash FROM seismic_events WHERE station_id = :i"), {"i": sid}).scalar()
++        c.execute(text("DELETE FROM seismic_events WHERE station_id = :i"), {"i": sid})
++        c.execute(text("DELETE FROM stations WHERE id = :i"), {"i": sid})
++        c.execute(text("DELETE FROM station_groups WHERE id = :i"), {"i": gid})
++    assert st.code == "NEWX" and st.name == "Имя" and st.group_id == gid          # данные и группа на месте
++    assert st.aliases == ["OLDX"]                                                  # старый код — алиас, новый из алиасов убран
++    assert h == record_hash("NEWX", r)                                             # повторный импорт не даст дублей
++
++
++def test_edited_event_keeps_hash(clean):
++    r = first_row()
++    with engine.begin() as c:
++        sid = c.execute(text("INSERT INTO stations (code) VALUES ('OLDY') RETURNING id")).scalar()
++        add_event(c, sid, "OLDY", r)
++        c.execute(text("UPDATE seismic_events SET updated_at = now() WHERE station_id = :i"), {"i": sid})
++        m7.rename_station(c, "OLDY", "NEWY")
++        h = c.execute(text("SELECT record_hash FROM seismic_events WHERE station_id = :i"), {"i": sid}).scalar()
++        c.execute(text("DELETE FROM seismic_events WHERE station_id = :i"), {"i": sid})
++        c.execute(text("DELETE FROM stations WHERE id = :i"), {"i": sid})
++    assert h == record_hash("OLDY", r)                                             # правленные вручную не трогаем
++
++
++def test_empty_target_is_replaced_but_target_with_data_stops(clean):
++    r = first_row()
++    with engine.begin() as c:
++        c.execute(text("INSERT INTO stations (code) VALUES ('OLDZ'), ('NEWZ')"))
++        m7.rename_station(c, "OLDZ", "NEWZ")                                      # NEWZ пустая — заменяется
++        assert c.execute(text("SELECT count(*) FROM stations WHERE code IN ('OLDZ','NEWZ')")).scalar() == 1
++        assert c.execute(text("SELECT count(*) FROM stations WHERE code = 'NEWZ'")).scalar() == 1
++        c.execute(text("DELETE FROM stations WHERE code = 'NEWZ'"))
++    with pytest.raises(RuntimeError, match="слейте"):
++        with engine.begin() as c:
++            a = c.execute(text("INSERT INTO stations (code) VALUES ('OLDW') RETURNING id")).scalar()
++            b = c.execute(text("INSERT INTO stations (code) VALUES ('NEWW') RETURNING id")).scalar()
++            add_event(c, b, "NEWW", r)
++            m7.rename_station(c, "OLDW", "NEWW")
++    with engine.begin() as c:                                                      # откат транзакции — тестовых станций нет
++        assert c.execute(text("SELECT count(*) FROM stations WHERE code IN ('OLDW','NEWW')")).scalar() == 0
++
++
++def test_add_new_stations_idempotent_no_group(clean):
++    with engine.begin() as c:
++        m7.add_stations(c)
++        m7.add_stations(c)
++        rows = c.execute(text("SELECT code, name, group_id, aliases, is_active FROM stations WHERE code = ANY(:w)"),
++                         {"w": m7.NEW_STATIONS}).all()
++    assert sorted(r.code for r in rows) == sorted(m7.NEW_STATIONS)
++    assert all(r.name is None and r.group_id is None and r.aliases == [] and r.is_active for r in rows)
+diff --git a/seismo/backend/tests/test_reports.py b/seismo/backend/tests/test_reports.py
+index 3ebcdea..bf41536 100644
+--- a/seismo/backend/tests/test_reports.py
++++ b/seismo/backend/tests/test_reports.py
+@@ -8,13 +8,16 @@ from app.services.parsing import parse_excel, record_hash
+ 
+ from .conftest import SAMPLES, STATIONS
+ 
++CODES = ["PSKM" if c == "PSK" else c for c in STATIONS]   # PSK → PSKM: код станции в системе
++
+ 
+ def source_unique(date_from=None, date_to=None, codes=STATIONS):
+     out = {}
+     for c in codes:
+         for r in parse_excel(SAMPLES / f"{c}_22_10_2026.xlsx").rows:
+             if r.kind == "data" and (not date_from or date_from <= r.event_date <= date_to):
+-                out[(c, record_hash(c, r))] = r
++                code = "PSKM" if c == "PSK" else c
++                out[(code, record_hash(code, r))] = r
+     return out
+ 
+ 
+@@ -22,7 +25,7 @@ def test_report_full_period_all_stations(loaded):
+     c, _ = loaded
+     r = c.get("/api/reports", params={"date_from": "2026-10-01", "date_to": "2026-10-31"}).json()
+     assert r["total"] == 1234 == len(r["events"]) and not r["truncated"] and r["message"] is None
+-    assert [s["code"] for s in r["stations"]] == sorted(STATIONS)
++    assert [s["code"] for s in r["stations"]] == sorted(CODES)
+     assert {s["code"]: s["count"] for s in r["stations"]}["KULK"] == 0
+     assert r["period"]["date_from"] == "2026-10-01" and r["title"]
+     assert c.get("/api/reports", params={"year": 2026}).json()["total"] == 1234
+@@ -76,7 +79,7 @@ def test_events_table_filters_sort_pagination(loaded):
+     assert c.get("/api/events", params={"year": 2026, "month": 10, "page_size": 1}).json()["total"] == 1234
+     assert c.get("/api/events", params={"year": 2026, "month": 9, "page_size": 1}).json()["total"] == 0
+     assert c.get("/api/events", params={"q": "sok", "page_size": 1}).json()["total"] == 189
+-    assert c.get("/api/events", params={"needs_review": True, "stations": "PSK", "page_size": 1}).json()["total"] == 99
++    assert c.get("/api/events", params={"needs_review": True, "stations": "PSKM", "page_size": 1}).json()["total"] == 99
+     assert c.get("/api/events", params={"sort": "hack; drop"}).status_code == 422
+ 
+ 
+@@ -104,7 +107,7 @@ def test_excel_export_structure_and_precision(loaded):
+     assert r.status_code == 200 and r.headers["content-type"].startswith("application/vnd.openxmlformats")
+     assert r.content[:2] == b"PK"  # настоящий xlsx (zip)
+     wb = openpyxl.load_workbook(io.BytesIO(r.content))
+-    assert wb.sheetnames == ["Общий отчёт"] + sorted(STATIONS)
++    assert wb.sheetnames == ["Общий отчёт"] + sorted(CODES)
+     ws = wb["Общий отчёт"]
+     assert "01.10.2026" in ws["A3"].value and "Дата формирования" in ws["A4"].value
+     assert ws.freeze_panes == "A8" and ws.auto_filter.ref.startswith("A7:Q")
+@@ -112,9 +115,9 @@ def test_excel_export_structure_and_precision(loaded):
+     assert ws.cell(8, 2).number_format == "DD.MM.YYYY" and ws.cell(8, 4).number_format == "HH:MM:SS.0"
+     assert ws.column_dimensions["A"].width >= 10 and ws.column_dimensions["Q"].width >= 40
+     assert wb["KULK"]["A8"].value == "Нет данных за выбранный период"
+-    for code in STATIONS:
++    for code in CODES:
+         n = sum(1 for _ in wb[code].iter_rows(min_row=8)) if code != "KULK" else 0
+-        assert n == {"ZAMN": 163, "BAYS": 259, "KOYT": 71, "KULK": 0, "PSK": 99, "SHRN": 416, "SOKH": 189, "TVKS": 37}[code]
++        assert n == {"ZAMN": 163, "BAYS": 259, "KOYT": 71, "KULK": 0, "PSKM": 99, "SHRN": 416, "SOKH": 189, "TVKS": 37}[code]
+     # точность: значения листа == значения в API
+     api = c.get("/api/reports", params={"date_from": "2026-10-01", "date_to": "2026-10-31"}).json()["events"]
+     for i, e in enumerate(api[:300], start=8):
+diff --git a/seismo/backend/tests/test_stations_seed.py b/seismo/backend/tests/test_stations_seed.py
+index dc85b02..4b0ac57 100644
+--- a/seismo/backend/tests/test_stations_seed.py
++++ b/seismo/backend/tests/test_stations_seed.py
+@@ -38,9 +38,9 @@ def test_existing_stations_untouched_by_migration(clean):
+ 
+ 
+ def test_bulk_add_stations(admin):
+-    r = admin.post("/api/stations/bulk", json={"codes": "zz1, ZZ2;zz1 BAYS pskm 1BAD TOOLONGCODE\nZZ3"}).json()
++    r = admin.post("/api/stations/bulk", json={"codes": "zz1, ZZ2;zz1 BAYS psk 1BAD TOOLONGCODE\nZZ3"}).json()
+     assert r["created"] == ["ZZ1", "ZZ2", "ZZ3"]
+-    assert r["skipped"] == [{"code": "BAYS", "station": "BAYS"}, {"code": "PSKM", "station": "PSK"}]   # в т.ч. по алиасу
++    assert r["skipped"] == [{"code": "BAYS", "station": "BAYS"}, {"code": "PSK", "station": "PSKM"}]   # в т.ч. по алиасу
+     assert r["invalid"] == ["1BAD", "TOOLONGCODE"]
+     codes = [s["code"] for s in admin.get("/api/stations").json()]
+     assert {"ZZ1", "ZZ2", "ZZ3"} <= set(codes)
+diff --git a/seismo/frontend/src/pages/Stations.tsx b/seismo/frontend/src/pages/Stations.tsx
+index cd40979..b775304 100644
+--- a/seismo/frontend/src/pages/Stations.tsx
++++ b/seismo/frontend/src/pages/Stations.tsx
+@@ -170,7 +170,7 @@ export default function Stations() {
+             <div><Label>Код (как в бюллетене)</Label><Input value={form.code} disabled={!!dlg?.id} onChange={(e) => setForm({ ...form, code: e.target.value })} /></div>
+             <div><Label>Название</Label><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
+             <div><Label>Группа</Label><GroupSelect value={form.group} onChange={(v) => setForm({ ...form, group: v })} /></div>
+-            <div><Label>Алиасы кода в данных (через запятую, напр. PSKM)</Label><Input value={form.aliases} onChange={(e) => setForm({ ...form, aliases: e.target.value })} /></div>
++            <div><Label>Алиасы кода в данных (через запятую, напр. PSK)</Label><Input value={form.aliases} onChange={(e) => setForm({ ...form, aliases: e.target.value })} /></div>
+             <div className="flex justify-end gap-2 pt-2"><Button variant="outline" onClick={() => setDlg(null)}>Отмена</Button><Button onClick={save}>Сохранить</Button></div>
+           </div>
+         </DialogContent>

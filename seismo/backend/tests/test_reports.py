@@ -8,13 +8,16 @@ from app.services.parsing import parse_excel, record_hash
 
 from .conftest import SAMPLES, STATIONS
 
+CODES = ["PSKM" if c == "PSK" else c for c in STATIONS]   # PSK → PSKM: код станции в системе
+
 
 def source_unique(date_from=None, date_to=None, codes=STATIONS):
     out = {}
     for c in codes:
         for r in parse_excel(SAMPLES / f"{c}_22_10_2026.xlsx").rows:
             if r.kind == "data" and (not date_from or date_from <= r.event_date <= date_to):
-                out[(c, record_hash(c, r))] = r
+                code = "PSKM" if c == "PSK" else c
+                out[(code, record_hash(code, r))] = r
     return out
 
 
@@ -22,7 +25,7 @@ def test_report_full_period_all_stations(loaded):
     c, _ = loaded
     r = c.get("/api/reports", params={"date_from": "2026-10-01", "date_to": "2026-10-31"}).json()
     assert r["total"] == 1234 == len(r["events"]) and not r["truncated"] and r["message"] is None
-    assert [s["code"] for s in r["stations"]] == sorted(STATIONS)
+    assert [s["code"] for s in r["stations"]] == sorted(CODES)
     assert {s["code"]: s["count"] for s in r["stations"]}["KULK"] == 0
     assert r["period"]["date_from"] == "2026-10-01" and r["title"]
     assert c.get("/api/reports", params={"year": 2026}).json()["total"] == 1234
@@ -76,7 +79,7 @@ def test_events_table_filters_sort_pagination(loaded):
     assert c.get("/api/events", params={"year": 2026, "month": 10, "page_size": 1}).json()["total"] == 1234
     assert c.get("/api/events", params={"year": 2026, "month": 9, "page_size": 1}).json()["total"] == 0
     assert c.get("/api/events", params={"q": "sok", "page_size": 1}).json()["total"] == 189
-    assert c.get("/api/events", params={"needs_review": True, "stations": "PSK", "page_size": 1}).json()["total"] == 99
+    assert c.get("/api/events", params={"needs_review": True, "stations": "PSKM", "page_size": 1}).json()["total"] == 99
     assert c.get("/api/events", params={"sort": "hack; drop"}).status_code == 422
 
 
@@ -104,7 +107,7 @@ def test_excel_export_structure_and_precision(loaded):
     assert r.status_code == 200 and r.headers["content-type"].startswith("application/vnd.openxmlformats")
     assert r.content[:2] == b"PK"  # настоящий xlsx (zip)
     wb = openpyxl.load_workbook(io.BytesIO(r.content))
-    assert wb.sheetnames == ["Общий отчёт"] + sorted(STATIONS)
+    assert wb.sheetnames == ["Общий отчёт"] + sorted(CODES)
     ws = wb["Общий отчёт"]
     assert "01.10.2026" in ws["A3"].value and "Дата формирования" in ws["A4"].value
     assert ws.freeze_panes == "A8" and ws.auto_filter.ref.startswith("A7:Q")
@@ -112,9 +115,9 @@ def test_excel_export_structure_and_precision(loaded):
     assert ws.cell(8, 2).number_format == "DD.MM.YYYY" and ws.cell(8, 4).number_format == "HH:MM:SS.0"
     assert ws.column_dimensions["A"].width >= 10 and ws.column_dimensions["Q"].width >= 40
     assert wb["KULK"]["A8"].value == "Нет данных за выбранный период"
-    for code in STATIONS:
+    for code in CODES:
         n = sum(1 for _ in wb[code].iter_rows(min_row=8)) if code != "KULK" else 0
-        assert n == {"ZAMN": 163, "BAYS": 259, "KOYT": 71, "KULK": 0, "PSK": 99, "SHRN": 416, "SOKH": 189, "TVKS": 37}[code]
+        assert n == {"ZAMN": 163, "BAYS": 259, "KOYT": 71, "KULK": 0, "PSKM": 99, "SHRN": 416, "SOKH": 189, "TVKS": 37}[code]
     # точность: значения листа == значения в API
     api = c.get("/api/reports", params={"date_from": "2026-10-01", "date_to": "2026-10-31"}).json()["events"]
     for i, e in enumerate(api[:300], start=8):

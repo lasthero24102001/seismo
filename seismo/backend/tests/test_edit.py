@@ -71,7 +71,7 @@ def test_explicit_review_status(loaded):
     assert r["needs_review"] is True and r["review_reasons"] == ["manual"] and r["review_comment"] == "уточнить у оператора"
     r = c.patch(f"/api/events/{e['id']}", json={"needs_review": False}).json()
     assert r["needs_review"] is False and r["review_reasons"] == []
-    psk = first(c, stations="PSK", needs_review=True)
+    psk = first(c, stations="PSKM", needs_review=True)
     r = c.patch(f"/api/events/{psk['id']}", json={"needs_review": False}).json()   # «Проверено» вручную
     assert r["needs_review"] is False and r["review_reasons"] == []
 
@@ -97,7 +97,7 @@ def test_move_event_to_another_station(loaded):
     after = {s["code"]: s["events_count"] for s in c.get("/api/stations").json()}
     assert after["SOKH"] == before["SOKH"] - 1 and after["TVKS"] == before["TVKS"] + 1
     assert c.patch(f"/api/events/{e['id']}", json={"station_code": "NOPE"}).status_code == 422
-    assert c.patch(f"/api/events/{e['id']}", json={"station_code": "PSKM"}).json()["station_code"] == "PSK"   # алиас
+    assert c.patch(f"/api/events/{e['id']}", json={"station_code": "PSK"}).json()["station_code"] == "PSKM"   # алиас (старый код)
 
 
 def test_invalid_input_rejected_and_nothing_changes(loaded):
