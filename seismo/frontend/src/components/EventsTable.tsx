@@ -1,4 +1,5 @@
 import { ArrowDown, ArrowUp, TriangleAlert } from "lucide-react";
+import { useT, type Key } from "@/i18n/core";
 import { fmtDate, fmtNum, fmtTime } from "@/lib/format";
 import type { SeismicEvent } from "@/lib/api";
 import { Table, TBody, TD, TH, THead, TR } from "./ui/table";
@@ -9,14 +10,14 @@ interface Props {
   onRowClick?: (e: SeismicEvent) => void; hideStation?: boolean;
 }
 
-const COLS: { key: string; label: string; sort?: string; align?: "right" }[] = [
-  { key: "station", label: "Станция", sort: "station" },
-  { key: "date", label: "Дата", sort: "date" },
-  { key: "p", label: "P волна", sort: "p_time" },
-  { key: "s", label: "S волна", sort: "s_time" },
-  { key: "o", label: "Время в очаге", sort: "origin_time" },
+const COLS: { key: string; label: Key | string; sort?: string; align?: "right" }[] = [
+  { key: "station", label: "table.station", sort: "station" },
+  { key: "date", label: "table.date", sort: "date" },
+  { key: "p", label: "table.p", sort: "p_time" },
+  { key: "s", label: "table.s", sort: "s_time" },
+  { key: "o", label: "table.origin", sort: "origin_time" },
   { key: "sp", label: "S-P", sort: "s_minus_p", align: "right" },
-  { key: "r", label: "R км", sort: "r_km", align: "right" },
+  { key: "r", label: "table.r", sort: "r_km", align: "right" },
   { key: "ap", label: "A(P)", sort: "amp_p", align: "right" },
   { key: "as", label: "A(S)", sort: "amp_s", align: "right" },
   { key: "mb", label: "Mb", sort: "mb", align: "right" },
@@ -27,6 +28,8 @@ const COLS: { key: string; label: string; sort?: string; align?: "right" }[] = [
 ];
 
 export function EventsTable({ events, sort, order, onSort, onRowClick, hideStation }: Props) {
+  const { t } = useT();
+  const label = (l: string) => (l.includes(".") ? t(l as Key) : l);   // «table.*» — перевод, остальное (A(P), Mb…) — как есть
   const cols = hideStation ? COLS.filter((c) => c.key !== "station") : COLS;
   return (
     <Table>
@@ -37,10 +40,10 @@ export function EventsTable({ events, sort, order, onSort, onRowClick, hideStati
             <TH key={c.key} className={c.align === "right" ? "text-right" : ""}>
               {onSort && c.sort ? (
                 <button className="inline-flex items-center gap-1 hover:text-primary" onClick={() => onSort(c.sort!)}>
-                  {c.label}
+                  {label(c.label)}
                   {sort === c.sort && (order === "asc" ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />)}
                 </button>
-              ) : c.label}
+              ) : label(c.label)}
             </TH>
           ))}
         </TR>
@@ -48,7 +51,7 @@ export function EventsTable({ events, sort, order, onSort, onRowClick, hideStati
       <TBody>
         {events.map((e) => (
           <TR key={e.id} onClick={() => onRowClick?.(e)} className={`${onRowClick ? "cursor-pointer" : ""} ${e.needs_review ? "bg-amber-50/60" : ""}`}>
-            <TD className="px-2">{e.needs_review && <TriangleAlert className="h-3.5 w-3.5 text-amber-600" aria-label="Требует проверки" />}</TD>
+            <TD className="px-2">{e.needs_review && <TriangleAlert className="h-3.5 w-3.5 text-amber-600" aria-label={t("table.needsReview")} />}</TD>
             {!hideStation && <TD className="font-medium">{e.station_code}</TD>}
             <TD>{fmtDate(e.event_date)}</TD>
             <TD>{e.p_phase} {fmtTime(e.p_time)}</TD>

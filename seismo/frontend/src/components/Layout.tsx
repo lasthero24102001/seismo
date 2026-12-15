@@ -1,22 +1,23 @@
 import { Activity, BarChart3, Database, FileSpreadsheet, LayoutDashboard, LogOut, Menu, Radio, Settings, Upload, Users, X } from "lucide-react";
 import { useState } from "react";
 import { NavLink, Outlet } from "react-router-dom";
+import LanguageSwitcher from "@/i18n/LanguageSwitcher";
+import { useT } from "@/i18n/core";
 import { useAuth } from "@/lib/auth";
 import { Button } from "./ui/button";
 
-const ROLE = { admin: "Администратор", operator: "Оператор", viewer: "Наблюдатель" } as const;
-
 export default function Layout() {
   const { user, logout, isAdmin } = useAuth();
+  const { t } = useT();
   const [open, setOpen] = useState(false);
   const items = [
-    { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
-    { to: "/events", label: "Сейсмологические данные", icon: Database },
-    { to: "/stations", label: "Сейсмостанции", icon: Radio },
-    { to: "/import", label: "Импорт данных", icon: Upload },
-    { to: "/reports", label: "Отчёты", icon: FileSpreadsheet },
-    ...(isAdmin ? [{ to: "/users", label: "Пользователи", icon: Users }] : []),
-    { to: "/settings", label: "Настройки", icon: Settings },
+    { to: "/", label: t("nav.dashboard"), icon: LayoutDashboard, end: true },
+    { to: "/events", label: t("nav.events"), icon: Database },
+    { to: "/stations", label: t("nav.stations"), icon: Radio },
+    { to: "/import", label: t("nav.import"), icon: Upload },
+    { to: "/reports", label: t("nav.reports"), icon: FileSpreadsheet },
+    ...(isAdmin ? [{ to: "/users", label: t("nav.users"), icon: Users }] : []),
+    { to: "/settings", label: t("nav.settings"), icon: Settings },
   ];
   return (
     <div className="min-h-screen lg:flex">
@@ -36,14 +37,15 @@ export default function Layout() {
       </aside>
       <div className="min-w-0 flex-1">
         <header className="flex h-14 items-center justify-between border-b bg-white px-4 lg:px-8">
-          <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setOpen(true)} aria-label="Меню"><Menu className="h-5 w-5" /></Button>
-          <div className="hidden items-center gap-2 text-sm text-muted-foreground lg:flex"><BarChart3 className="h-4 w-4" /> Учёт и анализ сейсмологических бюллетеней</div>
+          <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setOpen(true)} aria-label={t("common.menu")}><Menu className="h-5 w-5" /></Button>
+          <div className="hidden items-center gap-2 text-sm text-muted-foreground lg:flex"><BarChart3 className="h-4 w-4" /> {t("app.subtitle")}</div>
           <div className="flex items-center gap-3">
+            <LanguageSwitcher />
             <div className="text-right text-sm leading-tight">
               <div className="font-medium">{user?.full_name || user?.username}</div>
-              <div className="text-xs text-muted-foreground">{user && ROLE[user.role]}</div>
+              <div className="text-xs text-muted-foreground">{user && t(`role.${user.role}`)}</div>
             </div>
-            <Button variant="outline" size="sm" onClick={logout}><LogOut className="h-4 w-4" /> Выйти</Button>
+            <Button variant="outline" size="sm" onClick={logout}><LogOut className="h-4 w-4" /> {t("common.logout")}</Button>
           </div>
         </header>
         <main className="mx-auto max-w-[1500px] p-4 lg:p-8"><Outlet /></main>

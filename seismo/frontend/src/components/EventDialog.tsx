@@ -4,23 +4,28 @@ import { ErrorBox, ReasonBadges, Spinner } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Input, Label, Select } from "@/components/ui/input";
+import { useT, tr, type Key } from "@/i18n/core";
 import { api, type EventDetail, type Station } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { fmtDate, fmtDateTime, fmtNum, fmtTime } from "@/lib/format";
 
 type Kind = "text" | "time" | "num" | "date";
-const FIELDS: { k: keyof EventDetail; label: string; kind: Kind; digits?: number }[] = [
-  { k: "event_date", label: "Дата", kind: "date" },
-  { k: "p_phase", label: "Фаза P", kind: "text" }, { k: "p_time", label: "Время P", kind: "time" },
-  { k: "s_phase", label: "Фаза S", kind: "text" }, { k: "s_time", label: "Время S", kind: "time" },
-  { k: "origin_time", label: "Время в очаге", kind: "time" },
-  { k: "s_minus_p", label: "S-P, с", kind: "num", digits: 2 }, { k: "r_km", label: "R км", kind: "num", digits: 1 },
-  { k: "amp_p", label: "A(P) мк/с", kind: "num", digits: 2 }, { k: "amp_s", label: "A(S) мк/с", kind: "num", digits: 2 },
-  { k: "mb", label: "Mb", kind: "num", digits: 1 }, { k: "ml", label: "ML", kind: "num", digits: 1 },
-  { k: "ep_vp", label: "Ep Vp", kind: "num", digits: 2 }, { k: "ep_vs", label: "Ep Vs", kind: "num", digits: 2 },
-  { k: "ep_vp_vs", label: "Ep Vp/Vs", kind: "num", digits: 2 },
+const FIELDS: { k: keyof EventDetail; kind: Kind; digits?: number }[] = [
+  { k: "event_date", kind: "date" },
+  { k: "p_phase", kind: "text" }, { k: "p_time", kind: "time" },
+  { k: "s_phase", kind: "text" }, { k: "s_time", kind: "time" },
+  { k: "origin_time", kind: "time" },
+  { k: "s_minus_p", kind: "num", digits: 2 }, { k: "r_km", kind: "num", digits: 1 },
+  { k: "amp_p", kind: "num", digits: 2 }, { k: "amp_s", kind: "num", digits: 2 },
+  { k: "mb", kind: "num", digits: 1 }, { k: "ml", kind: "num", digits: 1 },
+  { k: "ep_vp", kind: "num", digits: 2 }, { k: "ep_vs", kind: "num", digits: 2 },
+  { k: "ep_vp_vs", kind: "num", digits: 2 },
 ];
-const LABEL: Record<string, string> = { ...Object.fromEntries(FIELDS.map((f) => [f.k, f.label])), station: "Станция", review_comment: "Комментарий", needs_review: "Проверка" };
+const fieldLabel = (k: string): string => {
+  const key = `field.${k}` as Key;
+  const v = tr(key);
+  return v === undefined ? k : v;
+};
 const TIME_FIELDS = new Set(["p_time", "s_time", "origin_time"]);
 
 interface Hist { id: number; created_at: string; username: string | null; changes: Record<string, [unknown, unknown]> }
@@ -32,7 +37,7 @@ function toSec(v: string): number | null {
 }
 const show = (k: string, v: unknown): string => {
   if (v === null || v === undefined || v === "") return "—";
-  if (k === "needs_review") return v ? "требуется" : "не требуется";
+  if (k === "needs_review") return v ? tr("event.reviewRequired") : tr("event.reviewNotRequired");
   if (TIME_FIELDS.has(k)) return fmtTime(String(v));
   if (k === "event_date") return fmtDate(String(v));
   return String(v);
@@ -41,6 +46,7 @@ const show = (k: string, v: unknown): string => {
 interface Props { id: number | null; onClose: () => void; onChanged: () => void }
 
 export default function EventDialog({ id, onClose, onChanged }: Props) {
+  const { t } = useT();
   const { canWrite } = useAuth();
   const [ev, setEv] = useState<EventDetail | null>(null);
   const [hist, setHist] = useState<Hist[]>([]);
@@ -95,7 +101,7 @@ export default function EventDialog({ id, onClose, onChanged }: Props) {
     } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   }
   async function remove() {
-    if (!ev || !confirm("Удалить запись безвозвратно? Действие будет записано в журнал.")) return;
+    if (!ev || !confirm(t("event.confirmDelete"))) return;
     try { await api.del(`/events/${ev.id}`); onClose(); onChanged(); } catch (e) { setErr((e as Error).message); }
   }
   const view = (k: keyof EventDetail, kind: Kind, digits?: number) => {
@@ -105,37 +111,37 @@ export default function EventDialog({ id, onClose, onChanged }: Props) {
 
   return (
     <Dialog open={!!id} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent title={ev ? `Запись ${ev.station_code} · ${fmtDate(ev.event_date)} ${fmtTime(ev.p_time)}` : "Запись"} className="max-w-3xl">
+      <DialogContent title={ev ? t("event.title", { station: ev.station_code, date: fmtDate(ev.event_date), time: fmtTime(ev.p_time) }) : t("event.titleShort")} className="max-w-3xl">
         {!ev ? (err ? <ErrorBox message={err} /> : <Spinner />) : (
           <div className="space-y-4">
             <ErrorBox message={err} />
             {ev.needs_review && (
               <div className="rounded-md border border-amber-200 bg-amber-50 p-3">
-                <div className="mb-2 text-xs font-semibold text-amber-900">Требует проверки</div>
+                <div className="mb-2 text-xs font-semibold text-amber-900">{t("event.needsReview")}</div>
                 <ReasonBadges reasons={ev.review_reasons} />
               </div>
             )}
 
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
               {edit && canWrite && (
-                <div><Label>Станция</Label>
+                <div><Label>{t("field.station")}</Label>
                   <Input list="ev-stations" value={form.station_code} onChange={(e) => setForm({ ...form, station_code: e.target.value.toUpperCase() })} />
                   <datalist id="ev-stations">{stations.map((s) => <option key={s.code} value={s.code} />)}</datalist></div>
               )}
-              {FIELDS.map(({ k, label, kind }) => (
+              {FIELDS.map(({ k, kind }) => (
                 <div key={k}>
-                  <Label>{label}</Label>
+                  <Label>{fieldLabel(k)}</Label>
                   {edit ? (
                     <Input value={form[k]} type={kind === "date" ? "date" : "text"} inputMode={kind === "num" ? "decimal" : undefined}
                       className={form[k] !== initial[k] ? "border-primary ring-1 ring-primary/40" : ""}
-                      placeholder={kind === "time" ? "чч:мм:сс,т" : ""} onChange={(e) => setForm({ ...form, [k]: e.target.value })} />
+                      placeholder={kind === "time" ? t("event.timePh") : ""} onChange={(e) => setForm({ ...form, [k]: e.target.value })} />
                   ) : <div className="text-sm font-medium">{view(k, kind, FIELDS.find((f) => f.k === k)?.digits) as string}</div>}
                   {edit && k === "s_minus_p" && calc !== null && (
                     <div className="mt-1 text-[11px] text-muted-foreground">
-                      S − P по временам = <b>{calc.toFixed(1)} с</b>{" "}
+                      {t("event.spByTimes")}<b>{calc.toFixed(1)} {t("event.secUnit")}</b>{" "}
                       {Number.isNaN(spNow) || Math.abs(spNow - calc) > 0.25
-                        ? <button type="button" className="text-primary underline" onClick={() => setForm({ ...form, s_minus_p: calc.toFixed(1) })}>подставить</button>
-                        : <span className="text-emerald-600">✓ совпадает</span>}
+                        ? <button type="button" className="text-primary underline" onClick={() => setForm({ ...form, s_minus_p: calc.toFixed(1) })}>{t("event.substitute")}</button>
+                        : <span className="text-emerald-600">{t("event.matches")}</span>}
                     </div>
                   )}
                 </div>
@@ -144,31 +150,31 @@ export default function EventDialog({ id, onClose, onChanged }: Props) {
 
             {edit ? (
               <div className="grid gap-3 sm:grid-cols-2">
-                <div><Label>Статус проверки</Label>
+                <div><Label>{t("event.statusLabel")}</Label>
                   <Select value={status} onChange={(e) => setStatus(e.target.value as typeof status)}>
-                    <option value="auto">Определить автоматически по новым значениям</option>
-                    <option value="false">Проверено вручную (снять пометку)</option>
-                    <option value="true">Требует проверки</option>
+                    <option value="auto">{t("event.statusAuto")}</option>
+                    <option value="false">{t("event.statusFalse")}</option>
+                    <option value="true">{t("event.statusTrue")}</option>
                   </Select></div>
-                <div><Label>Комментарий</Label><Input value={form.review_comment} onChange={(e) => setForm({ ...form, review_comment: e.target.value })} /></div>
-                <p className="text-xs text-muted-foreground sm:col-span-2">Время вводите как в бюллетене: <code>01:59:27,0</code>. После сохранения проверки (порядок времён, S-P, диапазоны) пересчитаются; если замечаний нет — пометка снимется сама. Исходная строка из файла останется неизменной.</p>
+                <div><Label>{t("event.comment")}</Label><Input value={form.review_comment} onChange={(e) => setForm({ ...form, review_comment: e.target.value })} /></div>
+                <p className="text-xs text-muted-foreground sm:col-span-2">{t("event.timeHint", { example: "01:59:27,0" })}</p>
               </div>
-            ) : ev.review_comment && <div className="text-sm"><span className="text-muted-foreground">Комментарий: </span>{ev.review_comment}</div>}
+            ) : ev.review_comment && <div className="text-sm"><span className="text-muted-foreground">{t("event.commentView")}</span>{ev.review_comment}</div>}
 
             <div className="space-y-1 border-t pt-3 text-xs text-muted-foreground">
-              <div>Источник: {ev.file_name ?? "—"}{ev.source_sheet ? `, лист «${ev.source_sheet}»` : ""}{ev.source_row ? `, строка ${ev.source_row}` : ""}{ev.source_no ? `, № ${ev.source_no}` : ""} · импорт {fmtDateTime(ev.created_at)}{ev.updated_at && ` · изменено ${fmtDateTime(ev.updated_at)}`}</div>
-              {ev.raw && <div className="overflow-x-auto rounded bg-muted p-2 font-mono text-[11px]">Исходная строка: {JSON.stringify(ev.raw)}</div>}
+              <div>{t("event.source", { file: ev.file_name ?? "—" })}{ev.source_sheet ? t("event.sheet", { sheet: ev.source_sheet }) : ""}{ev.source_row ? t("event.rowNo", { row: ev.source_row }) : ""}{ev.source_no ? t("event.no", { no: ev.source_no }) : ""}{t("event.importedAt", { at: fmtDateTime(ev.created_at) })}{ev.updated_at && t("event.changedAt", { at: fmtDateTime(ev.updated_at) })}</div>
+              {ev.raw && <div className="overflow-x-auto rounded bg-muted p-2 font-mono text-[11px]">{t("event.rawRow")}{JSON.stringify(ev.raw)}</div>}
             </div>
 
             {hist.length > 0 && (
               <div className="border-t pt-3">
-                <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold"><History className="h-3.5 w-3.5" /> История изменений ({hist.length})</div>
+                <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold"><History className="h-3.5 w-3.5" /> {t("event.history", { count: hist.length })}</div>
                 <ul className="max-h-44 space-y-2 overflow-auto text-xs">
                   {hist.map((h) => (
                     <li key={h.id} className="rounded border bg-slate-50 p-2">
                       <div className="mb-1 text-muted-foreground">{fmtDateTime(h.created_at)} · {h.username ?? "—"}</div>
                       {Object.entries(h.changes).filter(([k]) => k !== "review_reasons").map(([k, [a, b]]) => (
-                        <div key={k}><span className="font-medium">{LABEL[k] ?? k}:</span> <span className="text-red-600 line-through">{show(k, a)}</span> → <span className="text-emerald-700">{show(k, b)}</span></div>
+                        <div key={k}><span className="font-medium">{fieldLabel(k)}:</span> <span className="text-red-600 line-through">{show(k, a)}</span> → <span className="text-emerald-700">{show(k, b)}</span></div>
                       ))}
                     </li>
                   ))}
@@ -178,13 +184,13 @@ export default function EventDialog({ id, onClose, onChanged }: Props) {
 
             {canWrite && (
               <div className="flex justify-between">
-                <Button variant="destructive" size="sm" onClick={remove}><Trash2 className="h-4 w-4" /> Удалить</Button>
+                <Button variant="destructive" size="sm" onClick={remove}><Trash2 className="h-4 w-4" /> {t("event.delete")}</Button>
                 {edit ? (
                   <div className="flex gap-2">
-                    <Button variant="outline" size="sm" onClick={() => setEdit(false)}>Отмена</Button>
-                    <Button size="sm" onClick={save} disabled={busy || (changed.length === 0 && status === "auto")}><Save className="h-4 w-4" /> Сохранить{changed.length ? ` (${changed.length})` : ""}</Button>
+                    <Button variant="outline" size="sm" onClick={() => setEdit(false)}>{t("common.cancel")}</Button>
+                    <Button size="sm" onClick={save} disabled={busy || (changed.length === 0 && status === "auto")}><Save className="h-4 w-4" /> {changed.length ? t("event.saveCount", { count: changed.length }) : t("common.save")}</Button>
                   </div>
-                ) : <Button variant="outline" size="sm" onClick={startEdit}><Pencil className="h-4 w-4" /> Редактировать</Button>}
+                ) : <Button variant="outline" size="sm" onClick={startEdit}><Pencil className="h-4 w-4" /> {t("event.edit")}</Button>}
               </div>
             )}
           </div>

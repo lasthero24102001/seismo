@@ -1,0 +1,2178 @@
+diff --git a/seismo/README.md b/seismo/README.md
+index a7900a9..232194b 100644
+--- a/seismo/README.md
++++ b/seismo/README.md
+@@ -42,6 +42,7 @@ docker compose up -d --build
+ * Станции также создаются автоматически при импорте, если код встретился в данных; для файлов без кода станции её можно задать вручную в предпросмотре.
+ * Станции из заказа (SNGR, YANG, TSHT, SKHM, NZB, NAN, NUR, MAM, QZLS, FRSH, DJAN, BOLG, AGAL, BKHM) добавляются миграциями `0004`/`0005` (`alembic upgrade head`; в Docker — автоматически при старте). Названия задаются в таблице станций.
+ * Миграция `0007`: переименование станций AGAL→AGL, BOLG→BLGL, QZLS→KZLS, PSK→PSKM (старый код сохраняется как алиас, данные и группы не затрагиваются, хеши записей пересчитываются) и новые станции BSHR, KHMS, JZAX, PKMR, SHLK, TKXM, NRST (без данных, вне групп).
++* Интерфейс двуязычный (русский / oʻzbekcha, латиница): переключатель RU | UZ в шапке и на странице входа, выбор запоминается в браузере. Тексты лежат в `frontend/src/i18n/ru.ts` и `uz.ts` (набор ключей проверяется компилятором); новый язык — новый словарь + запись в `core.ts`. Сообщения, которые формирует сервер (ошибки API, журнал импорта, заголовок отчёта), остаются на русском.
+ 
+ ## Группы станций (AGMK, NGMK)
+ На странице «Сейсмостанции» сверху три карточки: **AGMK**, **NGMK** и **Все станции**. Группа показывает только свои станции
+diff --git a/seismo/frontend/src/components/EventDialog.tsx b/seismo/frontend/src/components/EventDialog.tsx
+index d0ea44d..76b6705 100644
+--- a/seismo/frontend/src/components/EventDialog.tsx
++++ b/seismo/frontend/src/components/EventDialog.tsx
+@@ -4,23 +4,28 @@ import { ErrorBox, ReasonBadges, Spinner } from "@/components/common";
+ import { Button } from "@/components/ui/button";
+ import { Dialog, DialogContent } from "@/components/ui/dialog";
+ import { Input, Label, Select } from "@/components/ui/input";
++import { useT, tr, type Key } from "@/i18n/core";
+ import { api, type EventDetail, type Station } from "@/lib/api";
+ import { useAuth } from "@/lib/auth";
+ import { fmtDate, fmtDateTime, fmtNum, fmtTime } from "@/lib/format";
+ 
+ type Kind = "text" | "time" | "num" | "date";
+-const FIELDS: { k: keyof EventDetail; label: string; kind: Kind; digits?: number }[] = [
+-  { k: "event_date", label: "Дата", kind: "date" },
+-  { k: "p_phase", label: "Фаза P", kind: "text" }, { k: "p_time", label: "Время P", kind: "time" },
+-  { k: "s_phase", label: "Фаза S", kind: "text" }, { k: "s_time", label: "Время S", kind: "time" },
+-  { k: "origin_time", label: "Время в очаге", kind: "time" },
+-  { k: "s_minus_p", label: "S-P, с", kind: "num", digits: 2 }, { k: "r_km", label: "R км", kind: "num", digits: 1 },
+-  { k: "amp_p", label: "A(P) мк/с", kind: "num", digits: 2 }, { k: "amp_s", label: "A(S) мк/с", kind: "num", digits: 2 },
+-  { k: "mb", label: "Mb", kind: "num", digits: 1 }, { k: "ml", label: "ML", kind: "num", digits: 1 },
+-  { k: "ep_vp", label: "Ep Vp", kind: "num", digits: 2 }, { k: "ep_vs", label: "Ep Vs", kind: "num", digits: 2 },
+-  { k: "ep_vp_vs", label: "Ep Vp/Vs", kind: "num", digits: 2 },
++const FIELDS: { k: keyof EventDetail; kind: Kind; digits?: number }[] = [
++  { k: "event_date", kind: "date" },
++  { k: "p_phase", kind: "text" }, { k: "p_time", kind: "time" },
++  { k: "s_phase", kind: "text" }, { k: "s_time", kind: "time" },
++  { k: "origin_time", kind: "time" },
++  { k: "s_minus_p", kind: "num", digits: 2 }, { k: "r_km", kind: "num", digits: 1 },
++  { k: "amp_p", kind: "num", digits: 2 }, { k: "amp_s", kind: "num", digits: 2 },
++  { k: "mb", kind: "num", digits: 1 }, { k: "ml", kind: "num", digits: 1 },
++  { k: "ep_vp", kind: "num", digits: 2 }, { k: "ep_vs", kind: "num", digits: 2 },
++  { k: "ep_vp_vs", kind: "num", digits: 2 },
+ ];
+-const LABEL: Record<string, string> = { ...Object.fromEntries(FIELDS.map((f) => [f.k, f.label])), station: "Станция", review_comment: "Комментарий", needs_review: "Проверка" };
++const fieldLabel = (k: string): string => {
++  const key = `field.${k}` as Key;
++  const v = tr(key);
++  return v === undefined ? k : v;
++};
+ const TIME_FIELDS = new Set(["p_time", "s_time", "origin_time"]);
+ 
+ interface Hist { id: number; created_at: string; username: string | null; changes: Record<string, [unknown, unknown]> }
+@@ -32,7 +37,7 @@ function toSec(v: string): number | null {
+ }
+ const show = (k: string, v: unknown): string => {
+   if (v === null || v === undefined || v === "") return "—";
+-  if (k === "needs_review") return v ? "требуется" : "не требуется";
++  if (k === "needs_review") return v ? tr("event.reviewRequired") : tr("event.reviewNotRequired");
+   if (TIME_FIELDS.has(k)) return fmtTime(String(v));
+   if (k === "event_date") return fmtDate(String(v));
+   return String(v);
+@@ -41,6 +46,7 @@ const show = (k: string, v: unknown): string => {
+ interface Props { id: number | null; onClose: () => void; onChanged: () => void }
+ 
+ export default function EventDialog({ id, onClose, onChanged }: Props) {
++  const { t } = useT();
+   const { canWrite } = useAuth();
+   const [ev, setEv] = useState<EventDetail | null>(null);
+   const [hist, setHist] = useState<Hist[]>([]);
+@@ -95,7 +101,7 @@ export default function EventDialog({ id, onClose, onChanged }: Props) {
+     } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+   }
+   async function remove() {
+-    if (!ev || !confirm("Удалить запись безвозвратно? Действие будет записано в журнал.")) return;
++    if (!ev || !confirm(t("event.confirmDelete"))) return;
+     try { await api.del(`/events/${ev.id}`); onClose(); onChanged(); } catch (e) { setErr((e as Error).message); }
+   }
+   const view = (k: keyof EventDetail, kind: Kind, digits?: number) => {
+@@ -105,37 +111,37 @@ export default function EventDialog({ id, onClose, onChanged }: Props) {
+ 
+   return (
+     <Dialog open={!!id} onOpenChange={(o) => !o && onClose()}>
+-      <DialogContent title={ev ? `Запись ${ev.station_code} · ${fmtDate(ev.event_date)} ${fmtTime(ev.p_time)}` : "Запись"} className="max-w-3xl">
++      <DialogContent title={ev ? t("event.title", { station: ev.station_code, date: fmtDate(ev.event_date), time: fmtTime(ev.p_time) }) : t("event.titleShort")} className="max-w-3xl">
+         {!ev ? (err ? <ErrorBox message={err} /> : <Spinner />) : (
+           <div className="space-y-4">
+             <ErrorBox message={err} />
+             {ev.needs_review && (
+               <div className="rounded-md border border-amber-200 bg-amber-50 p-3">
+-                <div className="mb-2 text-xs font-semibold text-amber-900">Требует проверки</div>
++                <div className="mb-2 text-xs font-semibold text-amber-900">{t("event.needsReview")}</div>
+                 <ReasonBadges reasons={ev.review_reasons} />
+               </div>
+             )}
+ 
+             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+               {edit && canWrite && (
+-                <div><Label>Станция</Label>
++                <div><Label>{t("field.station")}</Label>
+                   <Input list="ev-stations" value={form.station_code} onChange={(e) => setForm({ ...form, station_code: e.target.value.toUpperCase() })} />
+                   <datalist id="ev-stations">{stations.map((s) => <option key={s.code} value={s.code} />)}</datalist></div>
+               )}
+-              {FIELDS.map(({ k, label, kind }) => (
++              {FIELDS.map(({ k, kind }) => (
+                 <div key={k}>
+-                  <Label>{label}</Label>
++                  <Label>{fieldLabel(k)}</Label>
+                   {edit ? (
+                     <Input value={form[k]} type={kind === "date" ? "date" : "text"} inputMode={kind === "num" ? "decimal" : undefined}
+                       className={form[k] !== initial[k] ? "border-primary ring-1 ring-primary/40" : ""}
+-                      placeholder={kind === "time" ? "чч:мм:сс,т" : ""} onChange={(e) => setForm({ ...form, [k]: e.target.value })} />
++                      placeholder={kind === "time" ? t("event.timePh") : ""} onChange={(e) => setForm({ ...form, [k]: e.target.value })} />
+                   ) : <div className="text-sm font-medium">{view(k, kind, FIELDS.find((f) => f.k === k)?.digits) as string}</div>}
+                   {edit && k === "s_minus_p" && calc !== null && (
+                     <div className="mt-1 text-[11px] text-muted-foreground">
+-                      S − P по временам = <b>{calc.toFixed(1)} с</b>{" "}
++                      {t("event.spByTimes")}<b>{calc.toFixed(1)} {t("event.secUnit")}</b>{" "}
+                       {Number.isNaN(spNow) || Math.abs(spNow - calc) > 0.25
+-                        ? <button type="button" className="text-primary underline" onClick={() => setForm({ ...form, s_minus_p: calc.toFixed(1) })}>подставить</button>
+-                        : <span className="text-emerald-600">✓ совпадает</span>}
++                        ? <button type="button" className="text-primary underline" onClick={() => setForm({ ...form, s_minus_p: calc.toFixed(1) })}>{t("event.substitute")}</button>
++                        : <span className="text-emerald-600">{t("event.matches")}</span>}
+                     </div>
+                   )}
+                 </div>
+@@ -144,31 +150,31 @@ export default function EventDialog({ id, onClose, onChanged }: Props) {
+ 
+             {edit ? (
+               <div className="grid gap-3 sm:grid-cols-2">
+-                <div><Label>Статус проверки</Label>
++                <div><Label>{t("event.statusLabel")}</Label>
+                   <Select value={status} onChange={(e) => setStatus(e.target.value as typeof status)}>
+-                    <option value="auto">Определить автоматически по новым значениям</option>
+-                    <option value="false">Проверено вручную (снять пометку)</option>
+-                    <option value="true">Требует проверки</option>
++                    <option value="auto">{t("event.statusAuto")}</option>
++                    <option value="false">{t("event.statusFalse")}</option>
++                    <option value="true">{t("event.statusTrue")}</option>
+                   </Select></div>
+-                <div><Label>Комментарий</Label><Input value={form.review_comment} onChange={(e) => setForm({ ...form, review_comment: e.target.value })} /></div>
+-                <p className="text-xs text-muted-foreground sm:col-span-2">Время вводите как в бюллетене: <code>01:59:27,0</code>. После сохранения проверки (порядок времён, S-P, диапазоны) пересчитаются; если замечаний нет — пометка снимется сама. Исходная строка из файла останется неизменной.</p>
++                <div><Label>{t("event.comment")}</Label><Input value={form.review_comment} onChange={(e) => setForm({ ...form, review_comment: e.target.value })} /></div>
++                <p className="text-xs text-muted-foreground sm:col-span-2">{t("event.timeHint", { example: "01:59:27,0" })}</p>
+               </div>
+-            ) : ev.review_comment && <div className="text-sm"><span className="text-muted-foreground">Комментарий: </span>{ev.review_comment}</div>}
++            ) : ev.review_comment && <div className="text-sm"><span className="text-muted-foreground">{t("event.commentView")}</span>{ev.review_comment}</div>}
+ 
+             <div className="space-y-1 border-t pt-3 text-xs text-muted-foreground">
+-              <div>Источник: {ev.file_name ?? "—"}{ev.source_sheet ? `, лист «${ev.source_sheet}»` : ""}{ev.source_row ? `, строка ${ev.source_row}` : ""}{ev.source_no ? `, № ${ev.source_no}` : ""} · импорт {fmtDateTime(ev.created_at)}{ev.updated_at && ` · изменено ${fmtDateTime(ev.updated_at)}`}</div>
+-              {ev.raw && <div className="overflow-x-auto rounded bg-muted p-2 font-mono text-[11px]">Исходная строка: {JSON.stringify(ev.raw)}</div>}
++              <div>{t("event.source", { file: ev.file_name ?? "—" })}{ev.source_sheet ? t("event.sheet", { sheet: ev.source_sheet }) : ""}{ev.source_row ? t("event.rowNo", { row: ev.source_row }) : ""}{ev.source_no ? t("event.no", { no: ev.source_no }) : ""}{t("event.importedAt", { at: fmtDateTime(ev.created_at) })}{ev.updated_at && t("event.changedAt", { at: fmtDateTime(ev.updated_at) })}</div>
++              {ev.raw && <div className="overflow-x-auto rounded bg-muted p-2 font-mono text-[11px]">{t("event.rawRow")}{JSON.stringify(ev.raw)}</div>}
+             </div>
+ 
+             {hist.length > 0 && (
+               <div className="border-t pt-3">
+-                <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold"><History className="h-3.5 w-3.5" /> История изменений ({hist.length})</div>
++                <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold"><History className="h-3.5 w-3.5" /> {t("event.history", { count: hist.length })}</div>
+                 <ul className="max-h-44 space-y-2 overflow-auto text-xs">
+                   {hist.map((h) => (
+                     <li key={h.id} className="rounded border bg-slate-50 p-2">
+                       <div className="mb-1 text-muted-foreground">{fmtDateTime(h.created_at)} · {h.username ?? "—"}</div>
+                       {Object.entries(h.changes).filter(([k]) => k !== "review_reasons").map(([k, [a, b]]) => (
+-                        <div key={k}><span className="font-medium">{LABEL[k] ?? k}:</span> <span className="text-red-600 line-through">{show(k, a)}</span> → <span className="text-emerald-700">{show(k, b)}</span></div>
++                        <div key={k}><span className="font-medium">{fieldLabel(k)}:</span> <span className="text-red-600 line-through">{show(k, a)}</span> → <span className="text-emerald-700">{show(k, b)}</span></div>
+                       ))}
+                     </li>
+                   ))}
+@@ -178,13 +184,13 @@ export default function EventDialog({ id, onClose, onChanged }: Props) {
+ 
+             {canWrite && (
+               <div className="flex justify-between">
+-                <Button variant="destructive" size="sm" onClick={remove}><Trash2 className="h-4 w-4" /> Удалить</Button>
++                <Button variant="destructive" size="sm" onClick={remove}><Trash2 className="h-4 w-4" /> {t("event.delete")}</Button>
+                 {edit ? (
+                   <div className="flex gap-2">
+-                    <Button variant="outline" size="sm" onClick={() => setEdit(false)}>Отмена</Button>
+-                    <Button size="sm" onClick={save} disabled={busy || (changed.length === 0 && status === "auto")}><Save className="h-4 w-4" /> Сохранить{changed.length ? ` (${changed.length})` : ""}</Button>
++                    <Button variant="outline" size="sm" onClick={() => setEdit(false)}>{t("common.cancel")}</Button>
++                    <Button size="sm" onClick={save} disabled={busy || (changed.length === 0 && status === "auto")}><Save className="h-4 w-4" /> {changed.length ? t("event.saveCount", { count: changed.length }) : t("common.save")}</Button>
+                   </div>
+-                ) : <Button variant="outline" size="sm" onClick={startEdit}><Pencil className="h-4 w-4" /> Редактировать</Button>}
++                ) : <Button variant="outline" size="sm" onClick={startEdit}><Pencil className="h-4 w-4" /> {t("event.edit")}</Button>}
+               </div>
+             )}
+           </div>
+diff --git a/seismo/frontend/src/components/EventsTable.tsx b/seismo/frontend/src/components/EventsTable.tsx
+index d3037d7..c19bc60 100644
+--- a/seismo/frontend/src/components/EventsTable.tsx
++++ b/seismo/frontend/src/components/EventsTable.tsx
+@@ -1,4 +1,5 @@
+ import { ArrowDown, ArrowUp, TriangleAlert } from "lucide-react";
++import { useT, type Key } from "@/i18n/core";
+ import { fmtDate, fmtNum, fmtTime } from "@/lib/format";
+ import type { SeismicEvent } from "@/lib/api";
+ import { Table, TBody, TD, TH, THead, TR } from "./ui/table";
+@@ -9,14 +10,14 @@ interface Props {
+   onRowClick?: (e: SeismicEvent) => void; hideStation?: boolean;
+ }
+ 
+-const COLS: { key: string; label: string; sort?: string; align?: "right" }[] = [
+-  { key: "station", label: "Станция", sort: "station" },
+-  { key: "date", label: "Дата", sort: "date" },
+-  { key: "p", label: "P волна", sort: "p_time" },
+-  { key: "s", label: "S волна", sort: "s_time" },
+-  { key: "o", label: "Время в очаге", sort: "origin_time" },
++const COLS: { key: string; label: Key | string; sort?: string; align?: "right" }[] = [
++  { key: "station", label: "table.station", sort: "station" },
++  { key: "date", label: "table.date", sort: "date" },
++  { key: "p", label: "table.p", sort: "p_time" },
++  { key: "s", label: "table.s", sort: "s_time" },
++  { key: "o", label: "table.origin", sort: "origin_time" },
+   { key: "sp", label: "S-P", sort: "s_minus_p", align: "right" },
+-  { key: "r", label: "R км", sort: "r_km", align: "right" },
++  { key: "r", label: "table.r", sort: "r_km", align: "right" },
+   { key: "ap", label: "A(P)", sort: "amp_p", align: "right" },
+   { key: "as", label: "A(S)", sort: "amp_s", align: "right" },
+   { key: "mb", label: "Mb", sort: "mb", align: "right" },
+@@ -27,6 +28,8 @@ const COLS: { key: string; label: string; sort?: string; align?: "right" }[] = [
+ ];
+ 
+ export function EventsTable({ events, sort, order, onSort, onRowClick, hideStation }: Props) {
++  const { t } = useT();
++  const label = (l: string) => (l.includes(".") ? t(l as Key) : l);   // «table.*» — перевод, остальное (A(P), Mb…) — как есть
+   const cols = hideStation ? COLS.filter((c) => c.key !== "station") : COLS;
+   return (
+     <Table>
+@@ -37,10 +40,10 @@ export function EventsTable({ events, sort, order, onSort, onRowClick, hideStati
+             <TH key={c.key} className={c.align === "right" ? "text-right" : ""}>
+               {onSort && c.sort ? (
+                 <button className="inline-flex items-center gap-1 hover:text-primary" onClick={() => onSort(c.sort!)}>
+-                  {c.label}
++                  {label(c.label)}
+                   {sort === c.sort && (order === "asc" ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />)}
+                 </button>
+-              ) : c.label}
++              ) : label(c.label)}
+             </TH>
+           ))}
+         </TR>
+@@ -48,7 +51,7 @@ export function EventsTable({ events, sort, order, onSort, onRowClick, hideStati
+       <TBody>
+         {events.map((e) => (
+           <TR key={e.id} onClick={() => onRowClick?.(e)} className={`${onRowClick ? "cursor-pointer" : ""} ${e.needs_review ? "bg-amber-50/60" : ""}`}>
+-            <TD className="px-2">{e.needs_review && <TriangleAlert className="h-3.5 w-3.5 text-amber-600" aria-label="Требует проверки" />}</TD>
++            <TD className="px-2">{e.needs_review && <TriangleAlert className="h-3.5 w-3.5 text-amber-600" aria-label={t("table.needsReview")} />}</TD>
+             {!hideStation && <TD className="font-medium">{e.station_code}</TD>}
+             <TD>{fmtDate(e.event_date)}</TD>
+             <TD>{e.p_phase} {fmtTime(e.p_time)}</TD>
+diff --git a/seismo/frontend/src/components/Layout.tsx b/seismo/frontend/src/components/Layout.tsx
+index 2d8eba8..23e6595 100644
+--- a/seismo/frontend/src/components/Layout.tsx
++++ b/seismo/frontend/src/components/Layout.tsx
+@@ -1,22 +1,23 @@
+ import { Activity, BarChart3, Database, FileSpreadsheet, LayoutDashboard, LogOut, Menu, Radio, Settings, Upload, Users, X } from "lucide-react";
+ import { useState } from "react";
+ import { NavLink, Outlet } from "react-router-dom";
++import LanguageSwitcher from "@/i18n/LanguageSwitcher";
++import { useT } from "@/i18n/core";
+ import { useAuth } from "@/lib/auth";
+ import { Button } from "./ui/button";
+ 
+-const ROLE = { admin: "Администратор", operator: "Оператор", viewer: "Наблюдатель" } as const;
+-
+ export default function Layout() {
+   const { user, logout, isAdmin } = useAuth();
++  const { t } = useT();
+   const [open, setOpen] = useState(false);
+   const items = [
+-    { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
+-    { to: "/events", label: "Сейсмологические данные", icon: Database },
+-    { to: "/stations", label: "Сейсмостанции", icon: Radio },
+-    { to: "/import", label: "Импорт данных", icon: Upload },
+-    { to: "/reports", label: "Отчёты", icon: FileSpreadsheet },
+-    ...(isAdmin ? [{ to: "/users", label: "Пользователи", icon: Users }] : []),
+-    { to: "/settings", label: "Настройки", icon: Settings },
++    { to: "/", label: t("nav.dashboard"), icon: LayoutDashboard, end: true },
++    { to: "/events", label: t("nav.events"), icon: Database },
++    { to: "/stations", label: t("nav.stations"), icon: Radio },
++    { to: "/import", label: t("nav.import"), icon: Upload },
++    { to: "/reports", label: t("nav.reports"), icon: FileSpreadsheet },
++    ...(isAdmin ? [{ to: "/users", label: t("nav.users"), icon: Users }] : []),
++    { to: "/settings", label: t("nav.settings"), icon: Settings },
+   ];
+   return (
+     <div className="min-h-screen lg:flex">
+@@ -36,14 +37,15 @@ export default function Layout() {
+       </aside>
+       <div className="min-w-0 flex-1">
+         <header className="flex h-14 items-center justify-between border-b bg-white px-4 lg:px-8">
+-          <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setOpen(true)} aria-label="Меню"><Menu className="h-5 w-5" /></Button>
+-          <div className="hidden items-center gap-2 text-sm text-muted-foreground lg:flex"><BarChart3 className="h-4 w-4" /> Учёт и анализ сейсмологических бюллетеней</div>
++          <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setOpen(true)} aria-label={t("common.menu")}><Menu className="h-5 w-5" /></Button>
++          <div className="hidden items-center gap-2 text-sm text-muted-foreground lg:flex"><BarChart3 className="h-4 w-4" /> {t("app.subtitle")}</div>
+           <div className="flex items-center gap-3">
++            <LanguageSwitcher />
+             <div className="text-right text-sm leading-tight">
+               <div className="font-medium">{user?.full_name || user?.username}</div>
+-              <div className="text-xs text-muted-foreground">{user && ROLE[user.role]}</div>
++              <div className="text-xs text-muted-foreground">{user && t(`role.${user.role}`)}</div>
+             </div>
+-            <Button variant="outline" size="sm" onClick={logout}><LogOut className="h-4 w-4" /> Выйти</Button>
++            <Button variant="outline" size="sm" onClick={logout}><LogOut className="h-4 w-4" /> {t("common.logout")}</Button>
+           </div>
+         </header>
+         <main className="mx-auto max-w-[1500px] p-4 lg:p-8"><Outlet /></main>
+diff --git a/seismo/frontend/src/components/common.tsx b/seismo/frontend/src/components/common.tsx
+index 6e87846..1c89976 100644
+--- a/seismo/frontend/src/components/common.tsx
++++ b/seismo/frontend/src/components/common.tsx
+@@ -1,6 +1,7 @@
+ import { AlertTriangle, ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
+ import type { ReactNode } from "react";
+-import { reasonText } from "@/lib/format";
++import { useT } from "@/i18n/core";
++import { fmtInt, reasonText } from "@/lib/format";
+ import { Badge } from "./ui/badge";
+ import { Button } from "./ui/button";
+ import { Card } from "./ui/card";
+@@ -37,22 +38,26 @@ export const StatCard = ({ label, value, hint, tone }: { label: string; value: R
+ );
+ 
+ export function Pagination({ page, pageSize, total, onChange }: { page: number; pageSize: number; total: number; onChange: (p: number) => void }) {
++  const { t } = useT();
+   const pages = Math.max(1, Math.ceil(total / pageSize));
+   const from = total ? (page - 1) * pageSize + 1 : 0;
+   return (
+     <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
+-      <span>{from}–{Math.min(page * pageSize, total)} из {total.toLocaleString("ru-RU")}</span>
++      <span>{t("common.paginationRange", { from, to: Math.min(page * pageSize, total), total: fmtInt(total) })}</span>
+       <div className="flex items-center gap-1">
+-        <Button variant="outline" size="icon" disabled={page <= 1} onClick={() => onChange(page - 1)} aria-label="Назад"><ChevronLeft className="h-4 w-4" /></Button>
+-        <span className="px-2">стр. {page} / {pages}</span>
+-        <Button variant="outline" size="icon" disabled={page >= pages} onClick={() => onChange(page + 1)} aria-label="Вперёд"><ChevronRight className="h-4 w-4" /></Button>
++        <Button variant="outline" size="icon" disabled={page <= 1} onClick={() => onChange(page - 1)} aria-label={t("common.prev")}><ChevronLeft className="h-4 w-4" /></Button>
++        <span className="px-2">{t("common.paginationPage", { page, pages })}</span>
++        <Button variant="outline" size="icon" disabled={page >= pages} onClick={() => onChange(page + 1)} aria-label={t("common.next")}><ChevronRight className="h-4 w-4" /></Button>
+       </div>
+     </div>
+   );
+ }
+ 
+-export const ReasonBadges = ({ reasons }: { reasons: string[] }) => (
+-  <div className="flex flex-col gap-1">
+-    {reasons.map((r) => <Badge key={r} variant="warn" className="w-fit whitespace-normal">{reasonText(r)}</Badge>)}
+-  </div>
+-);
++export const ReasonBadges = ({ reasons }: { reasons: string[] }) => {
++  useT();   // перерисовка при смене языка
++  return (
++    <div className="flex flex-col gap-1">
++      {reasons.map((r) => <Badge key={r} variant="warn" className="w-fit whitespace-normal">{reasonText(r)}</Badge>)}
++    </div>
++  );
++};
+diff --git a/seismo/frontend/src/components/ui/dialog.tsx b/seismo/frontend/src/components/ui/dialog.tsx
+index 27dc3b6..799e7b8 100644
+--- a/seismo/frontend/src/components/ui/dialog.tsx
++++ b/seismo/frontend/src/components/ui/dialog.tsx
+@@ -1,6 +1,7 @@
+ import * as DialogPrimitive from "@radix-ui/react-dialog";
+ import { X } from "lucide-react";
+ import * as React from "react";
++import { tr } from "@/i18n/core";
+ import { cn } from "@/lib/utils";
+ 
+ export const Dialog = DialogPrimitive.Root;
+@@ -16,7 +17,7 @@ export const DialogContent = ({ className, children, title, description, ...p }:
+       <DialogPrimitive.Title className="text-lg font-semibold">{title}</DialogPrimitive.Title>
+       {description && <p className="mt-1 text-sm text-muted-foreground">{description}</p>}
+       <div className="mt-4">{children}</div>
+-      <DialogPrimitive.Close className="absolute right-4 top-4 rounded p-1 text-muted-foreground hover:bg-muted" aria-label="Закрыть">
++      <DialogPrimitive.Close className="absolute right-4 top-4 rounded p-1 text-muted-foreground hover:bg-muted" aria-label={tr("common.close")}>
+         <X className="h-4 w-4" />
+       </DialogPrimitive.Close>
+     </DialogPrimitive.Content>
+diff --git a/seismo/frontend/src/i18n/LanguageSwitcher.tsx b/seismo/frontend/src/i18n/LanguageSwitcher.tsx
+new file mode 100644
+index 0000000..9f03d1f
+--- /dev/null
++++ b/seismo/frontend/src/i18n/LanguageSwitcher.tsx
+@@ -0,0 +1,22 @@
++import { Globe } from "lucide-react";
++import { LANGS, setLang, tr, useLang, type Lang } from "./core";
++
++const LABEL: Record<Lang, string> = { ru: "RU", uz: "UZ" };
++
++/** Переключатель языка (RU | UZ). Выбор запоминается в браузере. */
++export default function LanguageSwitcher({ className = "" }: { className?: string }) {
++  const lang = useLang();
++  return (
++    <div role="group" aria-label={tr("lang.label")} className={`inline-flex items-center gap-1.5 ${className}`}>
++      <Globe className="h-4 w-4 text-muted-foreground" aria-hidden />
++      <div className="inline-flex overflow-hidden rounded-md border bg-white text-xs font-semibold">
++        {LANGS.map((l) => (
++          <button key={l} type="button" lang={l} aria-pressed={lang === l} title={tr(`lang.${l}`)} onClick={() => setLang(l)}
++            className={`px-2.5 py-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${lang === l ? "bg-primary text-white" : "text-slate-600 hover:bg-muted"}`}>
++            {LABEL[l]}
++          </button>
++        ))}
++      </div>
++    </div>
++  );
++}
+diff --git a/seismo/frontend/src/i18n/core.ts b/seismo/frontend/src/i18n/core.ts
+new file mode 100644
+index 0000000..bcc57c6
+--- /dev/null
++++ b/seismo/frontend/src/i18n/core.ts
+@@ -0,0 +1,67 @@
++import { useSyncExternalStore } from "react";
++import { ru, type Key } from "./ru";
++import { uz } from "./uz";
++
++export type Lang = "ru" | "uz";
++export const LANGS: readonly Lang[] = ["ru", "uz"];
++export type { Key };
++
++/** Ключи множественных чисел без суффикса: «plural.station» ← plural.station_other */
++export type PluralBase = { [K in Key]: K extends `${infer B}_other` ? B : never }[Key];
++
++const DICTS: Record<Lang, Record<Key, string>> = { ru, uz };
++const LOCALES: Record<Lang, string> = { ru: "ru-RU", uz: "uz-UZ" };
++const STORAGE_KEY = "seismo.lang";
++
++function initial(): Lang {
++  try {
++    const s = localStorage.getItem(STORAGE_KEY);
++    if (s === "ru" || s === "uz") return s;
++  } catch { /* хранилище недоступно (режим приватности) — работаем без сохранения */ }
++  return "ru";
++}
++
++let current: Lang = initial();
++const listeners = new Set<() => void>();
++
++function apply(l: Lang) {
++  if (typeof document === "undefined") return;
++  document.documentElement.lang = l;                 // для скринридеров, переноса слов, проверки орфографии
++  document.title = DICTS[l]["app.title"];
++}
++apply(current);
++
++export const getLang = () => current;
++export const locale = () => LOCALES[current];
++
++export function setLang(l: Lang) {
++  if (l === current) return;
++  current = l;
++  try { localStorage.setItem(STORAGE_KEY, l); } catch { /* см. выше */ }
++  apply(l);
++  listeners.forEach((fn) => fn());
++}
++const subscribe = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
++
++type Params = Record<string, string | number>;
++const fill = (s: string, p?: Params) => (p ? s.replace(/\{(\w+)\}/g, (m, k: string) => (k in p ? String(p[k]) : m)) : s);
++
++/** Перевод по ключу с подстановкой {параметров}. Работает и вне React (api.ts, format.ts). */
++export const tr = (key: Key, params?: Params): string => fill(DICTS[current][key] ?? ru[key], params);
++
++/** Слово в нужной форме для числа: tn("plural.station", 3) → «станции» / «stansiya». */
++export function tn(base: PluralBase, count: number, params?: Params): string {
++  const cat = new Intl.PluralRules(locale()).select(count);
++  const d = DICTS[current];
++  const k = (`${base}_${cat}` in d ? `${base}_${cat}` : `${base}_other`) as Key;
++  return fill(d[k], { count, ...params });
++}
++
++/** Хук: подписывает компонент на смену языка (перерисовка при переключении). */
++export function useLang(): Lang {
++  return useSyncExternalStore(subscribe, getLang, getLang);
++}
++export function useT() {
++  const lang = useLang();
++  return { t: tr, tn, lang, locale: LOCALES[lang] };
++}
+diff --git a/seismo/frontend/src/i18n/ru.ts b/seismo/frontend/src/i18n/ru.ts
+new file mode 100644
+index 0000000..aefe197
+--- /dev/null
++++ b/seismo/frontend/src/i18n/ru.ts
+@@ -0,0 +1,386 @@
++// Русский — эталонный словарь: набор ключей определяет тип Key; uz.ts обязан содержать ровно те же ключи.
++// Множественные числа: <ключ>_one / _few / _many / _other (выбирает Intl.PluralRules).
++export const ru = {
++  "app.title": "Seismo — сейсмологические бюллетени",
++  "app.subtitle": "Учёт и анализ сейсмологических бюллетеней",
++  "lang.label": "Язык интерфейса",
++  "lang.ru": "Русский",
++  "lang.uz": "Oʻzbekcha",
++
++  "nav.dashboard": "Dashboard",
++  "nav.events": "Сейсмологические данные",
++  "nav.stations": "Сейсмостанции",
++  "nav.import": "Импорт данных",
++  "nav.reports": "Отчёты",
++  "nav.users": "Пользователи",
++  "nav.settings": "Настройки",
++
++  "role.admin": "Администратор",
++  "role.operator": "Оператор",
++  "role.viewer": "Наблюдатель",
++  "role.operatorLong": "Оператор (импорт, правка)",
++  "role.viewerLong": "Наблюдатель (только чтение)",
++
++  "common.logout": "Выйти",
++  "common.cancel": "Отмена",
++  "common.save": "Сохранить",
++  "common.create": "Создать",
++  "common.delete": "Удалить",
++  "common.edit": "Изменить",
++  "common.close": "Закрыть",
++  "common.done": "Готово",
++  "common.menu": "Меню",
++  "common.prev": "Назад",
++  "common.next": "Вперёд",
++  "common.enable": "Включить",
++  "common.disable": "Отключить",
++  "common.notSet": "не задано",
++  "common.noData": "нет данных",
++  "common.paginationRange": "{from}–{to} из {total}",
++  "common.paginationPage": "стр. {page} / {pages}",
++  "common.unitMB": "МБ",
++  "common.unitKB": "КБ",
++
++  "api.noConnection": "Нет связи с сервером",
++  "api.error": "Ошибка {status}",
++
++  "login.username": "Логин",
++  "login.password": "Пароль",
++  "login.submit": "Войти",
++  "login.busy": "Вход…",
++
++  "plural.station_one": "станция",
++  "plural.station_few": "станции",
++  "plural.station_many": "станций",
++  "plural.station_other": "станции",
++  "plural.record_one": "запись",
++  "plural.record_few": "записи",
++  "plural.record_many": "записей",
++  "plural.record_other": "записи",
++
++  // таблица событий
++  "table.station": "Станция",
++  "table.date": "Дата",
++  "table.p": "P волна",
++  "table.s": "S волна",
++  "table.origin": "Время в очаге",
++  "table.r": "R км",
++  "table.needsReview": "Требует проверки",
++
++  // названия полей
++  "field.event_date": "Дата",
++  "field.p_phase": "Фаза P",
++  "field.p_time": "Время P",
++  "field.s_phase": "Фаза S",
++  "field.s_time": "Время S",
++  "field.origin_time": "Время в очаге",
++  "field.s_minus_p": "S-P, с",
++  "field.r_km": "R км",
++  "field.amp_p": "A(P) мк/с",
++  "field.amp_s": "A(S) мк/с",
++  "field.mb": "Mb",
++  "field.ml": "ML",
++  "field.ep_vp": "Ep Vp",
++  "field.ep_vs": "Ep Vs",
++  "field.ep_vp_vs": "Ep Vp/Vs",
++  "field.station": "Станция",
++  "field.review_comment": "Комментарий",
++  "field.needs_review": "Проверка",
++
++  // названия полей в сообщениях о проблемах (в нижнем регистре)
++  "fieldShort.no": "No",
++  "fieldShort.p_phase": "фаза P",
++  "fieldShort.s_phase": "фаза S",
++  "fieldShort.p_time": "время P",
++  "fieldShort.s_time": "время S",
++  "fieldShort.origin_time": "время в очаге",
++  "fieldShort.s_minus_p": "S-P",
++  "fieldShort.r_km": "R км",
++  "fieldShort.amp_p": "A(P)",
++  "fieldShort.amp_s": "A(S)",
++  "fieldShort.mb": "Mb",
++  "fieldShort.ml": "ML",
++  "fieldShort.ep_vp": "Ep Vp",
++  "fieldShort.ep_vs": "Ep Vs",
++  "fieldShort.ep_vp_vs": "Ep Vp/Vs",
++
++  // причины пометки записей
++  "reason.ocr": "Распознано OCR — проверьте значения",
++  "reason.station_mismatch": "Код станции в строке не совпадает со станцией файла",
++  "reason.near_duplicate": "Возможный дубль: то же время вступления P, но другие значения",
++  "reason.time_order": "Нарушен порядок времён (P / S / время в очаге)",
++  "reason.sp_mismatch": "S-P не согласуется с разностью времён S и P",
++  "reason.mag_range": "Магнитуда вне физически возможного диапазона",
++  "reason.amp_range": "Аномально большая амплитуда (>1000 мк/с)",
++  "reason.vel_range": "Скорость Ep Vp/Vs вне допустимого диапазона",
++  "reason.vpvs_range": "Ep Vp/Vs вне диапазона 1.5–2.1",
++  "reason.dist_range": "Расстояние более 3000 км",
++  "reason.date_outlier": "Дата резко выбивается из соседних записей листа — возможна опечатка (год/месяц)",
++  "reason.date_future": "Дата в будущем — вероятна опечатка (год)",
++  "reason.date_time_order": "Время P раньше предыдущей записи при той же дате — возможно, пропущена смена суток (дата неверна)",
++  "reason.manual": "Помечено вручную",
++  "reason.parse": "Не удалось распознать значение: {field} (в базе NULL, исходник сохранён)",
++  "reason.excel_error": "В исходном файле ошибка Excel (#VALUE! и т.п.): {field} — значение не получено (в базе NULL)",
++  "reason.missing": "Значение отсутствует: {field}",
++
++  // Dashboard
++  "dash.title": "Dashboard",
++  "dash.dataRange": "Данные в базе: {from} – {to}",
++  "dash.empty": "База пуста — загрузите бюллетени в разделе «Импорт данных»",
++  "dash.statTotal": "Всего событий",
++  "dash.statStations": "Станций с данными",
++  "dash.statMonth": "За текущий месяц",
++  "dash.statMonthHint": "на {date}",
++  "dash.statYear": "За текущий год",
++  "dash.statPeriod": "За выбранный период",
++  "dash.statFlagged": "Требуют проверки",
++  "dash.noMonth": "В текущем месяце событий нет. Последние данные в базе — за {date}.",
++  "dash.periodFrom": "Период с",
++  "dash.periodTo": "по",
++  "dash.exclude": "Не учитывать помеченные записи в графике магнитуд",
++  "dash.chartByMonth": "События по месяцам (вся база)",
++  "dash.chartByStation": "Распределение по станциям (выбранный период)",
++  "dash.chartMagnitude": "Динамика магнитуд Mb и ML (среднее за день)",
++  "dash.chartMagnitudeExcl": "Динамика магнитуд Mb и ML (среднее за день, без помеченных)",
++  "dash.chartDaily": "События по дням (выбранный период)",
++  "dash.seriesEvents": "Событий",
++  "dash.seriesMb": "Mb (ср.)",
++  "dash.seriesMl": "ML (ср.)",
++  "dash.recentImports": "Последние импортированные файлы",
++  "dash.colFile": "Файл",
++  "dash.colStation": "Станция",
++  "dash.colImported": "Импортировано",
++  "dash.colDups": "Дубликатов",
++  "dash.colFlagged": "Помечено",
++  "dash.colWhen": "Когда",
++  "dash.noImports": "Импортов ещё не было",
++  "dash.recentEvents": "Последние зарегистрированные события",
++
++  // Сейсмологические данные
++  "events.title": "Сейсмологические данные",
++  "events.subtitle": "Все импортированные записи бюллетеней",
++  "events.exportXlsx": "Excel (с фильтрами)",
++  "events.allStations": "все станции",
++  "events.search": "Поиск по станции",
++  "events.searchPh": "код / название",
++  "events.year": "Год",
++  "events.month": "Месяц",
++  "events.monthAll": "Все",
++  "events.dateFrom": "Дата с",
++  "events.dateTo": "Дата по",
++  "events.mb": "Mb от / до",
++  "events.ml": "ML от / до",
++  "events.r": "R км от / до",
++  "events.onlyFlagged": "Только требующие проверки",
++  "events.reset": "Сбросить фильтры",
++  "events.none": "Записей по выбранным условиям нет",
++
++  // Сейсмостанции
++  "stations.title": "Сейсмостанции",
++  "stations.subtitle": "Выберите группу, чтобы увидеть только её станции, или «Все станции». Новые станции создаются и автоматически при импорте",
++  "stations.addBulk": "Добавить списком",
++  "stations.add": "Добавить станцию",
++  "stations.all": "Все станции",
++  "stations.showAll": "Показать все станции",
++  "stations.groupTitle": "Станции группы {group}",
++  "stations.emptyGroup": "В группе {group} пока нет станций.",
++  "stations.emptyGroupHint": " Добавьте их кнопкой «Добавить станцию» или назначьте группу существующим станциям (карандаш в строке).",
++  "stations.colCode": "Код",
++  "stations.colGroup": "Группа",
++  "stations.colName": "Название",
++  "stations.colRecords": "Записей",
++  "stations.colFlagged": "Помечено",
++  "stations.colPeriod": "Период данных",
++  "stations.colStatus": "Статус",
++  "stations.statusActive": "Активна",
++  "stations.statusOff": "Отключена",
++  "stations.confirmDelete": "Удалить станцию {code}?",
++  "stations.noGroup": "— без группы —",
++  "stations.bulkTitle": "Добавить станции списком",
++  "stations.bulkDesc": "Коды через запятую, пробел или с новой строки. Уже существующие пропускаются.",
++  "stations.bulkPh": "SNGR, YANG, TSHT…",
++  "stations.bulkGroup": "Добавить в группу",
++  "stations.bulkRules": "Код — латинские буквы и цифры, начинается с буквы, 2–8 символов. Названия можно задать потом в таблице.",
++  "stations.bulkAdd": "Добавить",
++  "stations.bulkAdded": "Добавлено станций: ",
++  "stations.bulkSkipped": "Уже были в справочнике ({count}): {list}",
++  "stations.bulkInvalid": "Некорректные коды, не добавлены: {list}",
++  "stations.newTitle": "Новая станция",
++  "stations.editTitle": "Станция {code}",
++  "stations.fCode": "Код (как в бюллетене)",
++  "stations.fName": "Название",
++  "stations.fGroup": "Группа",
++
++  // Импорт
++  "import.title": "Импорт данных",
++  "import.subtitle": "Загрузка бюллетеней в формате Excel (.xlsx) и PDF, в том числе сканов (OCR). Станция определяется по имени файла и колонке «Станция»",
++  "import.viewerOnly": "Импорт доступен ролям «Администратор» и «Оператор».",
++  "import.dropTitle": "Перетащите файлы сюда или нажмите для выбора",
++  "import.dropHint": "Можно выбрать сразу несколько файлов · .xlsx, .pdf",
++  "import.remove": "Убрать",
++  "import.upload": "Загрузить и проверить ({count})",
++  "import.nothingAdded": "Ничего не добавлено в базу. Дубликатов: {dups}, ошибок: {errors}. Если файл не загрузился, проверьте станцию файла и журнал ниже.",
++  "import.finished": "Импорт завершён: добавлено {imported} записей. Пропущено дубликатов: {dups}, ошибок: {errors}.",
++  "import.previewNote": "Предварительный просмотр. В базу ничего ещё не записано — проверьте результат и нажмите «Импортировать».",
++  "import.statRows": "Строк в файлах",
++  "import.statImported": "Импортировано",
++  "import.statWillAdd": "Будет добавлено",
++  "import.statDups": "Дубликатов (пропуск)",
++  "import.statErrors": "Ошибочных",
++  "import.statFlagged": "Помечено для проверки",
++  "import.nothingToImport": "Импортировать пока нечего: у файла не определена станция (или он не читается). Выберите станцию в жёлтом блоке выше — после этого появятся строки для проверки и кнопка «Импортировать» станет активной.",
++  "import.skippedFiles": "Файлов, которые будут пропущены из-за ошибок: {count}. Остальные будут импортированы.",
++  "import.loadMore": "Загрузить ещё",
++  "import.commit": "Импортировать",
++  "import.noStationTitle": "Станция файла не определена — без неё файл не будет импортирован.",
++  "import.noStationPick": "Выберите станцию{suggested} или впишите код ниже и нажмите «Задать станцию файлу»:",
++  "import.suggested": " (подобрана по названию файла)",
++  "import.use": "Использовать {code}",
++  "import.file": "Файл:",
++  "import.station": "Станция:",
++  "import.stationUnknown": "не определена",
++  "import.stationManual": " (задана вручную)",
++  "import.codePh": "код",
++  "import.setStation": "Задать станцию файлу",
++  "import.auto": "Авто",
++  "import.method": "Метод:",
++  "import.period": "Период:",
++  "import.rowsSummary": "Строк {total} · новых {new} · дубликатов {dups} · ошибок {errors} · помечено {flagged}",
++  "import.noRecords": "В файле нет записей",
++  "import.records": "Записи ({count})",
++  "import.firstOnly": "показаны первые 500 — уточните фильтр",
++  "import.allSheets": "Все листы ({count})",
++  "import.allStatuses": "Все статусы",
++  "import.colSheet": "Лист",
++  "import.colRow": "Стр.",
++  "import.colStatus": "Статус",
++  "import.colDate": "Дата",
++  "import.colOrigin": "Очаг",
++  "import.colCheck": "Проверка",
++  "import.fileLog": "Журнал файла ({count})",
++  "import.sevAll": "Все",
++  "import.sevError": "Ошибки",
++  "import.sevWarning": "Предупреждения",
++  "import.sevInfo": "Инфо",
++  "import.rowPrefix": "стр. {row}",
++  "import.methodExcel": "Excel",
++  "import.methodPdfTable": "PDF (таблица)",
++  "import.methodPdfText": "PDF (текст)",
++  "import.methodPdfOcr": "PDF (OCR)",
++  "import.rowNew": "новая",
++  "import.rowDupInFile": "копия в файле",
++  "import.rowDupInDb": "уже в базе",
++  "import.rowDupSheet": "дубль с др. листа",
++  "import.rowError": "ошибка",
++  "import.history": "История импортов",
++  "import.hNo": "№",
++  "import.hDate": "Дата",
++  "import.hUser": "Пользователь",
++  "import.hFiles": "Файлы",
++  "import.hRows": "Строк",
++  "import.hAdded": "Добавлено",
++  "import.hDups": "Дубликатов",
++  "import.hErrors": "Ошибок",
++  "import.hStatus": "Статус",
++  "import.hNone": "Импортов ещё не было",
++  "import.stCommitted": "Выполнен",
++  "import.stRolledBack": "Откачен",
++  "import.stFailed": "Отменён (ошибка)",
++  "import.rollback": "Откатить",
++  "import.confirmRollback": "Откатить импорт №{id}?\n\nБудут удалены все записи, добавленные этим импортом ({count}), включая изменённые вручную. Файлы можно будет импортировать заново.",
++
++  // Отчёты
++  "reports.title": "Отчёты",
++  "reports.subtitle": "Отчёт формируется из PostgreSQL за выбранный период; значения выводятся как в бюллетенях, без пересчёта",
++  "reports.year": "Год",
++  "reports.from": "Начальная дата",
++  "reports.to": "Конечная дата",
++  "reports.layout": "Вид отчёта",
++  "reports.single": "Единая таблица",
++  "reports.split": "По станциям",
++  "reports.stations": "Станции",
++  "reports.allSelected": "(выбраны все)",
++  "reports.allStations": "все станции",
++  "reports.build": "Сформировать отчёт",
++  "reports.download": "Скачать Excel",
++  "reports.period": "Период: {from} – {to}",
++  "reports.generated": "Сформирован: {at}",
++  "reports.eventsCount": "Событий: ",
++  "reports.clickHint": "Нажмите на строку — откроется карточка записи: там можно исправить время P, S, время в очаге и другие значения, если в бюллетене ошибка. Отчёт обновится сразу после сохранения.",
++  "reports.checkPeriod": ". Проверьте период и выбранные станции — например, импортированные данные могут относиться к другому году.",
++  "reports.truncated": "В предпросмотре показаны первые {shown} записей из {total}. Файл Excel содержит все записи.",
++  "reports.noDataPeriod": "Нет данных за период",
++
++  // Пользователи
++  "users.title": "Пользователи",
++  "users.subtitle": "Создание, роли и удаление учётных записей",
++  "users.create": "Создать пользователя",
++  "users.colLogin": "Логин",
++  "users.colName": "Имя",
++  "users.colRole": "Роль",
++  "users.colStatus": "Статус",
++  "users.colLastLogin": "Последний вход",
++  "users.active": "Активен",
++  "users.disabled": "Отключён",
++  "users.resetPassword": "Сбросить пароль",
++  "users.promptPassword": "Новый пароль для {name} (мин. 8 символов):",
++  "users.confirmDelete": "Удалить пользователя {name}?",
++  "users.newTitle": "Новый пользователь",
++  "users.fLogin": "Логин (латиница, цифры, . _ -)",
++  "users.fName": "Имя",
++  "users.fPassword": "Пароль (не менее 8 символов)",
++  "users.fRole": "Роль",
++
++  // Настройки
++  "settings.title": "Настройки",
++  "settings.account": "Учётная запись: {name}",
++  "settings.changePassword": "Смена пароля",
++  "settings.currentPassword": "Текущий пароль",
++  "settings.newPassword": "Новый пароль (не менее 8 символов)",
++  "settings.changeBtn": "Изменить пароль",
++  "settings.passwordChanged": "Пароль изменён. Выполните вход заново.",
++  "settings.backup": "Резервное копирование БД",
++  "settings.backupCreate": "Создать копию (pg_dump)",
++  "settings.backupNone": "Копий пока нет",
++  "settings.restore": "Восстановление: ",
++  "settings.restoreFile": "файл.dump",
++  "settings.audit": "Журнал действий пользователей",
++  "settings.aTime": "Время",
++  "settings.aUser": "Пользователь",
++  "settings.aAction": "Действие",
++  "settings.aObject": "Объект",
++  "settings.aDetails": "Детали",
++
++  // Карточка записи
++  "event.title": "Запись {station} · {date} {time}",
++  "event.titleShort": "Запись",
++  "event.needsReview": "Требует проверки",
++  "event.timePh": "чч:мм:сс,т",
++  "event.spByTimes": "S − P по временам = ",
++  "event.secUnit": "с",
++  "event.substitute": "подставить",
++  "event.matches": "✓ совпадает",
++  "event.statusLabel": "Статус проверки",
++  "event.statusAuto": "Определить автоматически по новым значениям",
++  "event.statusFalse": "Проверено вручную (снять пометку)",
++  "event.statusTrue": "Требует проверки",
++  "event.comment": "Комментарий",
++  "event.commentView": "Комментарий: ",
++  "event.timeHint": "Время вводите как в бюллетене: {example}. После сохранения проверки (порядок времён, S-P, диапазоны) пересчитаются; если замечаний нет — пометка снимется сама. Исходная строка из файла останется неизменной.",
++  "event.source": "Источник: {file}",
++  "event.sheet": ", лист «{sheet}»",
++  "event.rowNo": ", строка {row}",
++  "event.no": ", № {no}",
++  "event.importedAt": " · импорт {at}",
++  "event.changedAt": " · изменено {at}",
++  "event.rawRow": "Исходная строка: ",
++  "event.history": "История изменений ({count})",
++  "event.delete": "Удалить",
++  "event.edit": "Редактировать",
++  "event.saveCount": "Сохранить ({count})",
++  "event.confirmDelete": "Удалить запись безвозвратно? Действие будет записано в журнал.",
++  "event.reviewRequired": "требуется",
++  "event.reviewNotRequired": "не требуется",
++} as const;
++
++export type Key = keyof typeof ru;
+diff --git a/seismo/frontend/src/i18n/uz.ts b/seismo/frontend/src/i18n/uz.ts
+new file mode 100644
+index 0000000..bad34cb
+--- /dev/null
++++ b/seismo/frontend/src/i18n/uz.ts
+@@ -0,0 +1,373 @@
++// Oʻzbekcha (lotin yozuvi). Kalitlar ru.ts bilan aynan bir xil boʻlishi shart — aks holda TypeScript xato beradi.
++import type { Key } from "./ru";
++
++export const uz: Record<Key, string> = {
++  "app.title": "Seismo — seysmologik byulletenlar",
++  "app.subtitle": "Seysmologik byulletenlarni hisobga olish va tahlil qilish",
++  "lang.label": "Interfeys tili",
++  "lang.ru": "Русский",
++  "lang.uz": "Oʻzbekcha",
++
++  "nav.dashboard": "Boshqaruv paneli",
++  "nav.events": "Seysmologik maʼlumotlar",
++  "nav.stations": "Seysmik stansiyalar",
++  "nav.import": "Maʼlumotlarni import qilish",
++  "nav.reports": "Hisobotlar",
++  "nav.users": "Foydalanuvchilar",
++  "nav.settings": "Sozlamalar",
++
++  "role.admin": "Administrator",
++  "role.operator": "Operator",
++  "role.viewer": "Kuzatuvchi",
++  "role.operatorLong": "Operator (import, tahrirlash)",
++  "role.viewerLong": "Kuzatuvchi (faqat koʻrish)",
++
++  "common.logout": "Chiqish",
++  "common.cancel": "Bekor qilish",
++  "common.save": "Saqlash",
++  "common.create": "Yaratish",
++  "common.delete": "Oʻchirish",
++  "common.edit": "Oʻzgartirish",
++  "common.close": "Yopish",
++  "common.done": "Tayyor",
++  "common.menu": "Menyu",
++  "common.prev": "Orqaga",
++  "common.next": "Oldinga",
++  "common.enable": "Yoqish",
++  "common.disable": "Oʻchirib qoʻyish",
++  "common.notSet": "belgilanmagan",
++  "common.noData": "maʼlumot yoʻq",
++  "common.paginationRange": "{total} tadan {from}–{to}",
++  "common.paginationPage": "{page} / {pages}-sahifa",
++  "common.unitMB": "MB",
++  "common.unitKB": "KB",
++
++  "api.noConnection": "Server bilan aloqa yoʻq",
++  "api.error": "Xatolik {status}",
++
++  "login.username": "Login",
++  "login.password": "Parol",
++  "login.submit": "Kirish",
++  "login.busy": "Kirilmoqda…",
++
++  "plural.station_one": "stansiya",
++  "plural.station_few": "stansiya",
++  "plural.station_many": "stansiya",
++  "plural.station_other": "stansiya",
++  "plural.record_one": "yozuv",
++  "plural.record_few": "yozuv",
++  "plural.record_many": "yozuv",
++  "plural.record_other": "yozuv",
++
++  "table.station": "Stansiya",
++  "table.date": "Sana",
++  "table.p": "P toʻlqin",
++  "table.s": "S toʻlqin",
++  "table.origin": "Oʻchoqdagi vaqt",
++  "table.r": "R km",
++  "table.needsReview": "Tekshirish talab etiladi",
++
++  "field.event_date": "Sana",
++  "field.p_phase": "P fazasi",
++  "field.p_time": "P vaqti",
++  "field.s_phase": "S fazasi",
++  "field.s_time": "S vaqti",
++  "field.origin_time": "Oʻchoqdagi vaqt",
++  "field.s_minus_p": "S-P, s",
++  "field.r_km": "R km",
++  "field.amp_p": "A(P) mk/s",
++  "field.amp_s": "A(S) mk/s",
++  "field.mb": "Mb",
++  "field.ml": "ML",
++  "field.ep_vp": "Ep Vp",
++  "field.ep_vs": "Ep Vs",
++  "field.ep_vp_vs": "Ep Vp/Vs",
++  "field.station": "Stansiya",
++  "field.review_comment": "Izoh",
++  "field.needs_review": "Tekshiruv",
++
++  "fieldShort.no": "No",
++  "fieldShort.p_phase": "P fazasi",
++  "fieldShort.s_phase": "S fazasi",
++  "fieldShort.p_time": "P vaqti",
++  "fieldShort.s_time": "S vaqti",
++  "fieldShort.origin_time": "oʻchoqdagi vaqt",
++  "fieldShort.s_minus_p": "S-P",
++  "fieldShort.r_km": "R km",
++  "fieldShort.amp_p": "A(P)",
++  "fieldShort.amp_s": "A(S)",
++  "fieldShort.mb": "Mb",
++  "fieldShort.ml": "ML",
++  "fieldShort.ep_vp": "Ep Vp",
++  "fieldShort.ep_vs": "Ep Vs",
++  "fieldShort.ep_vp_vs": "Ep Vp/Vs",
++
++  "reason.ocr": "OCR orqali aniqlangan — qiymatlarni tekshiring",
++  "reason.station_mismatch": "Qatordagi stansiya kodi fayl stansiyasiga mos kelmaydi",
++  "reason.near_duplicate": "Ehtimoliy dublikat: P kirish vaqti bir xil, lekin qiymatlar boshqacha",
++  "reason.time_order": "Vaqtlar tartibi buzilgan (P / S / oʻchoqdagi vaqt)",
++  "reason.sp_mismatch": "S-P qiymati S va P vaqtlari ayirmasiga mos kelmaydi",
++  "reason.mag_range": "Magnituda fizik jihatdan mumkin boʻlgan oraliqdan tashqarida",
++  "reason.amp_range": "Amplituda anomal darajada katta (>1000 mk/s)",
++  "reason.vel_range": "Ep Vp/Vs tezligi ruxsat etilgan oraliqdan tashqarida",
++  "reason.vpvs_range": "Ep Vp/Vs 1.5–2.1 oraligʻidan tashqarida",
++  "reason.dist_range": "Masofa 3000 km dan ortiq",
++  "reason.date_outlier": "Sana varaqdagi qoʻshni yozuvlardan keskin ajralib turadi — xato (yil/oy) boʻlishi mumkin",
++  "reason.date_future": "Sana kelajakda — xato (yil) boʻlishi ehtimoli katta",
++  "reason.date_time_order": "Sana bir xil boʻlgani holda P vaqti oldingi yozuvdan oldin — sutka almashuvi tushib qolgan boʻlishi mumkin (sana notoʻgʻri)",
++  "reason.manual": "Qoʻlda belgilangan",
++  "reason.parse": "Qiymatni aniqlab boʻlmadi: {field} (bazada NULL, manba saqlangan)",
++  "reason.excel_error": "Manba faylda Excel xatosi (#VALUE! va h.k.): {field} — qiymat olinmadi (bazada NULL)",
++  "reason.missing": "Qiymat yoʻq: {field}",
++
++  "dash.title": "Boshqaruv paneli",
++  "dash.dataRange": "Bazadagi maʼlumotlar: {from} – {to}",
++  "dash.empty": "Baza boʻsh — byulletenlarni «Maʼlumotlarni import qilish» boʻlimida yuklang",
++  "dash.statTotal": "Jami hodisalar",
++  "dash.statStations": "Maʼlumotli stansiyalar",
++  "dash.statMonth": "Joriy oy uchun",
++  "dash.statMonthHint": "{date} holatiga",
++  "dash.statYear": "Joriy yil uchun",
++  "dash.statPeriod": "Tanlangan davr uchun",
++  "dash.statFlagged": "Tekshirish talab etiladi",
++  "dash.noMonth": "Joriy oyda hodisalar yoʻq. Bazadagi oxirgi maʼlumotlar — {date} sanasiga oid.",
++  "dash.periodFrom": "Davr boshi",
++  "dash.periodTo": "Davr oxiri",
++  "dash.exclude": "Magnituda grafigida belgilangan yozuvlarni hisobga olmaslik",
++  "dash.chartByMonth": "Oylar boʻyicha hodisalar (butun baza)",
++  "dash.chartByStation": "Stansiyalar boʻyicha taqsimot (tanlangan davr)",
++  "dash.chartMagnitude": "Mb va ML magnitudalar dinamikasi (kunlik oʻrtacha)",
++  "dash.chartMagnitudeExcl": "Mb va ML magnitudalar dinamikasi (kunlik oʻrtacha, belgilanganlarsiz)",
++  "dash.chartDaily": "Kunlar boʻyicha hodisalar (tanlangan davr)",
++  "dash.seriesEvents": "Hodisalar",
++  "dash.seriesMb": "Mb (oʻrt.)",
++  "dash.seriesMl": "ML (oʻrt.)",
++  "dash.recentImports": "Oxirgi import qilingan fayllar",
++  "dash.colFile": "Fayl",
++  "dash.colStation": "Stansiya",
++  "dash.colImported": "Import qilingan",
++  "dash.colDups": "Dublikatlar",
++  "dash.colFlagged": "Belgilangan",
++  "dash.colWhen": "Qachon",
++  "dash.noImports": "Hali import qilinmagan",
++  "dash.recentEvents": "Oxirgi qayd etilgan hodisalar",
++
++  "events.title": "Seysmologik maʼlumotlar",
++  "events.subtitle": "Byulletenlarning barcha import qilingan yozuvlari",
++  "events.exportXlsx": "Excel (filtrlar bilan)",
++  "events.allStations": "barcha stansiyalar",
++  "events.search": "Stansiya boʻyicha qidiruv",
++  "events.searchPh": "kod / nomi",
++  "events.year": "Yil",
++  "events.month": "Oy",
++  "events.monthAll": "Barchasi",
++  "events.dateFrom": "Sana (dan)",
++  "events.dateTo": "Sana (gacha)",
++  "events.mb": "Mb: dan / gacha",
++  "events.ml": "ML: dan / gacha",
++  "events.r": "R km: dan / gacha",
++  "events.onlyFlagged": "Faqat tekshirish talab etilganlar",
++  "events.reset": "Filtrlarni tozalash",
++  "events.none": "Tanlangan shartlar boʻyicha yozuvlar yoʻq",
++
++  "stations.title": "Seysmik stansiyalar",
++  "stations.subtitle": "Faqat oʻz stansiyalarini koʻrish uchun guruhni tanlang yoki «Barcha stansiyalar»ni bosing. Yangi stansiyalar import vaqtida avtomatik ham yaratiladi",
++  "stations.addBulk": "Roʻyxat bilan qoʻshish",
++  "stations.add": "Stansiya qoʻshish",
++  "stations.all": "Barcha stansiyalar",
++  "stations.showAll": "Barcha stansiyalarni koʻrsatish",
++  "stations.groupTitle": "{group} guruhi stansiyalari",
++  "stations.emptyGroup": "{group} guruhida hozircha stansiyalar yoʻq.",
++  "stations.emptyGroupHint": " Ularni «Stansiya qoʻshish» tugmasi bilan qoʻshing yoki mavjud stansiyalarga guruh belgilang (qatordagi qalam).",
++  "stations.colCode": "Kod",
++  "stations.colGroup": "Guruh",
++  "stations.colName": "Nomi",
++  "stations.colRecords": "Yozuvlar",
++  "stations.colFlagged": "Belgilangan",
++  "stations.colPeriod": "Maʼlumotlar davri",
++  "stations.colStatus": "Holati",
++  "stations.statusActive": "Faol",
++  "stations.statusOff": "Oʻchirilgan",
++  "stations.confirmDelete": "{code} stansiyasi oʻchirilsinmi?",
++  "stations.noGroup": "— guruhsiz —",
++  "stations.bulkTitle": "Stansiyalarni roʻyxat bilan qoʻshish",
++  "stations.bulkDesc": "Kodlar vergul, boʻsh joy yoki yangi qator bilan ajratiladi. Mavjudlari oʻtkazib yuboriladi.",
++  "stations.bulkPh": "SNGR, YANG, TSHT…",
++  "stations.bulkGroup": "Guruhga qoʻshish",
++  "stations.bulkRules": "Kod — lotin harflari va raqamlar, harf bilan boshlanadi, 2–8 belgi. Nomlarini keyin jadvalda kiritish mumkin.",
++  "stations.bulkAdd": "Qoʻshish",
++  "stations.bulkAdded": "Qoʻshilgan stansiyalar: ",
++  "stations.bulkSkipped": "Roʻyxatda allaqachon bor ({count}): {list}",
++  "stations.bulkInvalid": "Notoʻgʻri kodlar, qoʻshilmadi: {list}",
++  "stations.newTitle": "Yangi stansiya",
++  "stations.editTitle": "{code} stansiyasi",
++  "stations.fCode": "Kod (byulletendagidek)",
++  "stations.fName": "Nomi",
++  "stations.fGroup": "Guruh",
++
++  "import.title": "Maʼlumotlarni import qilish",
++  "import.subtitle": "Byulletenlarni Excel (.xlsx) va PDF formatida, shu jumladan skanlarni (OCR) yuklash. Stansiya fayl nomi va «Stansiya» ustuni boʻyicha aniqlanadi",
++  "import.viewerOnly": "Import «Administrator» va «Operator» rollariga ochiq.",
++  "import.dropTitle": "Fayllarni bu yerga tashlang yoki tanlash uchun bosing",
++  "import.dropHint": "Bir vaqtda bir nechta fayl tanlash mumkin · .xlsx, .pdf",
++  "import.remove": "Olib tashlash",
++  "import.upload": "Yuklash va tekshirish ({count})",
++  "import.nothingAdded": "Bazaga hech narsa qoʻshilmadi. Dublikatlar: {dups}, xatolar: {errors}. Fayl yuklanmagan boʻlsa, fayl stansiyasini va quyidagi jurnalni tekshiring.",
++  "import.finished": "Import yakunlandi: {imported} ta yozuv qoʻshildi. Oʻtkazib yuborilgan dublikatlar: {dups}, xatolar: {errors}.",
++  "import.previewNote": "Dastlabki koʻrinish. Bazaga hali hech narsa yozilmagan — natijani tekshirib, «Import qilish» tugmasini bosing.",
++  "import.statRows": "Fayllardagi qatorlar",
++  "import.statImported": "Import qilingan",
++  "import.statWillAdd": "Qoʻshiladi",
++  "import.statDups": "Dublikatlar (oʻtkazib yuboriladi)",
++  "import.statErrors": "Xatoli qatorlar",
++  "import.statFlagged": "Tekshirish uchun belgilangan",
++  "import.nothingToImport": "Hozircha import qilinadigan narsa yoʻq: faylning stansiyasi aniqlanmagan (yoki fayl oʻqilmaydi). Yuqoridagi sariq blokda stansiyani tanlang — shundan keyin tekshirish uchun qatorlar paydo boʻladi va «Import qilish» tugmasi faollashadi.",
++  "import.skippedFiles": "Xatolar sababli oʻtkazib yuboriladigan fayllar: {count}. Qolganlari import qilinadi.",
++  "import.loadMore": "Yana yuklash",
++  "import.commit": "Import qilish",
++  "import.noStationTitle": "Fayl stansiyasi aniqlanmagan — usiz fayl import qilinmaydi.",
++  "import.noStationPick": "Stansiyani tanlang{suggested} yoki quyiga kodni yozib, «Faylga stansiya belgilash» tugmasini bosing:",
++  "import.suggested": " (fayl nomi boʻyicha tanlangan)",
++  "import.use": "{code} dan foydalanish",
++  "import.file": "Fayl:",
++  "import.station": "Stansiya:",
++  "import.stationUnknown": "aniqlanmagan",
++  "import.stationManual": " (qoʻlda belgilangan)",
++  "import.codePh": "kod",
++  "import.setStation": "Faylga stansiya belgilash",
++  "import.auto": "Avto",
++  "import.method": "Usul:",
++  "import.period": "Davr:",
++  "import.rowsSummary": "Qatorlar {total} · yangi {new} · dublikat {dups} · xato {errors} · belgilangan {flagged}",
++  "import.noRecords": "Faylda yozuvlar yoʻq",
++  "import.records": "Yozuvlar ({count})",
++  "import.firstOnly": "dastlabki 500 tasi koʻrsatilgan — filtrni aniqlashtiring",
++  "import.allSheets": "Barcha varaqlar ({count})",
++  "import.allStatuses": "Barcha holatlar",
++  "import.colSheet": "Varaq",
++  "import.colRow": "Qator",
++  "import.colStatus": "Holati",
++  "import.colDate": "Sana",
++  "import.colOrigin": "Oʻchoq",
++  "import.colCheck": "Tekshiruv",
++  "import.fileLog": "Fayl jurnali ({count})",
++  "import.sevAll": "Barchasi",
++  "import.sevError": "Xatolar",
++  "import.sevWarning": "Ogohlantirishlar",
++  "import.sevInfo": "Maʼlumot",
++  "import.rowPrefix": "{row}-qator",
++  "import.methodExcel": "Excel",
++  "import.methodPdfTable": "PDF (jadval)",
++  "import.methodPdfText": "PDF (matn)",
++  "import.methodPdfOcr": "PDF (OCR)",
++  "import.rowNew": "yangi",
++  "import.rowDupInFile": "fayldagi nusxa",
++  "import.rowDupInDb": "bazada bor",
++  "import.rowDupSheet": "boshqa varaq dublikati",
++  "import.rowError": "xato",
++  "import.history": "Importlar tarixi",
++  "import.hNo": "№",
++  "import.hDate": "Sana",
++  "import.hUser": "Foydalanuvchi",
++  "import.hFiles": "Fayllar",
++  "import.hRows": "Qatorlar",
++  "import.hAdded": "Qoʻshildi",
++  "import.hDups": "Dublikatlar",
++  "import.hErrors": "Xatolar",
++  "import.hStatus": "Holati",
++  "import.hNone": "Hali import qilinmagan",
++  "import.stCommitted": "Bajarilgan",
++  "import.stRolledBack": "Bekor qilingan",
++  "import.stFailed": "Bekor qilingan (xato)",
++  "import.rollback": "Bekor qilish",
++  "import.confirmRollback": "№{id} importni bekor qilasizmi?\n\nUshbu import qoʻshgan barcha yozuvlar ({count}), jumladan qoʻlda oʻzgartirilganlari ham oʻchiriladi. Fayllarni qaytadan import qilish mumkin boʻladi.",
++
++  "reports.title": "Hisobotlar",
++  "reports.subtitle": "Hisobot PostgreSQL dan tanlangan davr uchun shakllantiriladi; qiymatlar byulletenlardagidek, qayta hisoblanmasdan chiqariladi",
++  "reports.year": "Yil",
++  "reports.from": "Boshlanish sanasi",
++  "reports.to": "Tugash sanasi",
++  "reports.layout": "Hisobot turi",
++  "reports.single": "Yagona jadval",
++  "reports.split": "Stansiyalar boʻyicha",
++  "reports.stations": "Stansiyalar",
++  "reports.allSelected": "(barchasi tanlangan)",
++  "reports.allStations": "barcha stansiyalar",
++  "reports.build": "Hisobotni shakllantirish",
++  "reports.download": "Excel yuklab olish",
++  "reports.period": "Davr: {from} – {to}",
++  "reports.generated": "Shakllantirilgan: {at}",
++  "reports.eventsCount": "Hodisalar: ",
++  "reports.clickHint": "Qatorni bosing — yozuv kartochkasi ochiladi: byulletenda xato boʻlsa, u yerda P, S vaqtlarini, oʻchoqdagi vaqtni va boshqa qiymatlarni tuzatish mumkin. Hisobot saqlashdan keyin darhol yangilanadi.",
++  "reports.checkPeriod": ". Davr va tanlangan stansiyalarni tekshiring — masalan, import qilingan maʼlumotlar boshqa yilga tegishli boʻlishi mumkin.",
++  "reports.truncated": "Dastlabki koʻrinishda {total} ta yozuvdan dastlabki {shown} tasi koʻrsatilgan. Excel faylida barcha yozuvlar bor.",
++  "reports.noDataPeriod": "Davr uchun maʼlumot yoʻq",
++
++  "users.title": "Foydalanuvchilar",
++  "users.subtitle": "Hisoblarni yaratish, rollar va oʻchirish",
++  "users.create": "Foydalanuvchi yaratish",
++  "users.colLogin": "Login",
++  "users.colName": "Ism",
++  "users.colRole": "Rol",
++  "users.colStatus": "Holati",
++  "users.colLastLogin": "Oxirgi kirish",
++  "users.active": "Faol",
++  "users.disabled": "Oʻchirilgan",
++  "users.resetPassword": "Parolni tiklash",
++  "users.promptPassword": "{name} uchun yangi parol (kamida 8 belgi):",
++  "users.confirmDelete": "{name} foydalanuvchisi oʻchirilsinmi?",
++  "users.newTitle": "Yangi foydalanuvchi",
++  "users.fLogin": "Login (lotin harflari, raqamlar, . _ -)",
++  "users.fName": "Ism",
++  "users.fPassword": "Parol (kamida 8 belgi)",
++  "users.fRole": "Rol",
++
++  "settings.title": "Sozlamalar",
++  "settings.account": "Hisob: {name}",
++  "settings.changePassword": "Parolni almashtirish",
++  "settings.currentPassword": "Joriy parol",
++  "settings.newPassword": "Yangi parol (kamida 8 belgi)",
++  "settings.changeBtn": "Parolni oʻzgartirish",
++  "settings.passwordChanged": "Parol oʻzgartirildi. Qaytadan kiring.",
++  "settings.backup": "Maʼlumotlar bazasining zaxira nusxasi",
++  "settings.backupCreate": "Nusxa yaratish (pg_dump)",
++  "settings.backupNone": "Hozircha nusxalar yoʻq",
++  "settings.restore": "Tiklash: ",
++  "settings.restoreFile": "fayl.dump",
++  "settings.audit": "Foydalanuvchilar harakatlari jurnali",
++  "settings.aTime": "Vaqt",
++  "settings.aUser": "Foydalanuvchi",
++  "settings.aAction": "Harakat",
++  "settings.aObject": "Obyekt",
++  "settings.aDetails": "Tafsilotlar",
++
++  "event.title": "Yozuv {station} · {date} {time}",
++  "event.titleShort": "Yozuv",
++  "event.needsReview": "Tekshirish talab etiladi",
++  "event.timePh": "ss:mm:ss,t",
++  "event.spByTimes": "Vaqtlar boʻyicha S − P = ",
++  "event.secUnit": "s",
++  "event.substitute": "qoʻyish",
++  "event.matches": "✓ mos keladi",
++  "event.statusLabel": "Tekshiruv holati",
++  "event.statusAuto": "Yangi qiymatlar boʻyicha avtomatik aniqlash",
++  "event.statusFalse": "Qoʻlda tekshirilgan (belgini olib tashlash)",
++  "event.statusTrue": "Tekshirish talab etiladi",
++  "event.comment": "Izoh",
++  "event.commentView": "Izoh: ",
++  "event.timeHint": "Vaqtni byulletendagidek kiriting: {example}. Saqlagandan keyin tekshiruvlar (vaqtlar tartibi, S-P, oraliqlar) qayta hisoblanadi; eslatmalar boʻlmasa, belgi oʻzi olib tashlanadi. Fayldagi asl qator oʻzgarishsiz qoladi.",
++  "event.source": "Manba: {file}",
++  "event.sheet": ", «{sheet}» varagʻi",
++  "event.rowNo": ", {row}-qator",
++  "event.no": ", № {no}",
++  "event.importedAt": " · import {at}",
++  "event.changedAt": " · oʻzgartirilgan {at}",
++  "event.rawRow": "Asl qator: ",
++  "event.history": "Oʻzgarishlar tarixi ({count})",
++  "event.delete": "Oʻchirish",
++  "event.edit": "Tahrirlash",
++  "event.saveCount": "Saqlash ({count})",
++  "event.confirmDelete": "Yozuv butunlay oʻchirilsinmi? Harakat jurnalga yoziladi.",
++  "event.reviewRequired": "talab etiladi",
++  "event.reviewNotRequired": "talab etilmaydi",
++};
+diff --git a/seismo/frontend/src/lib/api.ts b/seismo/frontend/src/lib/api.ts
+index 8dd0645..1d2e229 100644
+--- a/seismo/frontend/src/lib/api.ts
++++ b/seismo/frontend/src/lib/api.ts
+@@ -1,3 +1,5 @@
++import { tr } from "@/i18n/core";
++
+ export class ApiError extends Error {
+   constructor(public status: number, message: string) {
+     super(message);
+@@ -27,11 +29,11 @@ async function request<T>(method: string, path: string, opts: { params?: Params;
+   try {
+     res = await fetch(`/api${path}${qs(opts.params)}`, init);
+   } catch {
+-    throw new ApiError(0, "Нет связи с сервером");
++    throw new ApiError(0, tr("api.noConnection"));
+   }
+   if (res.status === 401 && !path.startsWith("/auth/login")) window.dispatchEvent(new Event("unauthorized"));
+   if (!res.ok) {
+-    let msg = `Ошибка ${res.status}`;
++    let msg = tr("api.error", { status: res.status });
+     try {
+       const j = await res.json();
+       if (typeof j.detail === "string") msg = j.detail;
+@@ -52,7 +54,7 @@ export const api = {
+   async download(path: string, params: Params | undefined, fallbackName: string) {
+     const res = await fetch(`/api${path}${qs(params)}`, { credentials: "include" });
+     if (!res.ok) {
+-      let msg = `Ошибка ${res.status}`;
++      let msg = tr("api.error", { status: res.status });
+       try { msg = (await res.json()).detail ?? msg; } catch { /* */ }
+       throw new ApiError(res.status, msg);
+     }
+diff --git a/seismo/frontend/src/lib/format.ts b/seismo/frontend/src/lib/format.ts
+index 371f446..df62282 100644
+--- a/seismo/frontend/src/lib/format.ts
++++ b/seismo/frontend/src/lib/format.ts
+@@ -1,41 +1,26 @@
++import { locale, tr, type Key } from "@/i18n/core";
++
+ export const fmtDate = (d?: string | null) => (d ? `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}` : "—");
+ export const fmtTime = (t?: string | null) => (t ? t.replace(".", ",") : "—");
++export const fmtInt = (v: number) => v.toLocaleString(locale());
+ export const fmtNum = (v: number | null | undefined, digits: number) =>
+-  v === null || v === undefined ? "—" : v.toLocaleString("ru-RU", { minimumFractionDigits: digits, maximumFractionDigits: digits });
++  v === null || v === undefined ? "—" : v.toLocaleString(locale(), { minimumFractionDigits: digits, maximumFractionDigits: digits });
+ export const fmtDateTime = (s?: string | null) => {
+   if (!s) return "—";
+-  const d = new Date(s);
+-  return `${d.toLocaleDateString("ru-RU")} ${d.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}`;
++  const d = new Date(s), p2 = (n: number) => String(n).padStart(2, "0");
++  return `${p2(d.getDate())}.${p2(d.getMonth() + 1)}.${d.getFullYear()} ${p2(d.getHours())}:${p2(d.getMinutes())}`;   // один формат для обоих языков
+ };
+-export const fmtSize = (b: number) => (b > 1048576 ? `${(b / 1048576).toFixed(1)} МБ` : `${Math.max(1, Math.round(b / 1024))} КБ`);
++export const fmtSize = (b: number) => (b > 1048576 ? `${(b / 1048576).toFixed(1)} ${tr("common.unitMB")}` : `${Math.max(1, Math.round(b / 1024))} ${tr("common.unitKB")}`);
+ 
+-const FIELDS: Record<string, string> = {
+-  no: "No", p_phase: "фаза P", s_phase: "фаза S", p_time: "время P", s_time: "время S", origin_time: "время в очаге",
+-  s_minus_p: "S-P", r_km: "R км", amp_p: "A(P)", amp_s: "A(S)", mb: "Mb", ml: "ML", ep_vp: "Ep Vp", ep_vs: "Ep Vs", ep_vp_vs: "Ep Vp/Vs",
+-};
+-const REASONS: Record<string, string> = {
+-  ocr: "Распознано OCR — проверьте значения",
+-  station_mismatch: "Код станции в строке не совпадает со станцией файла",
+-  near_duplicate: "Возможный дубль: то же время вступления P, но другие значения",
+-  time_order: "Нарушен порядок времён (P / S / время в очаге)",
+-  sp_mismatch: "S-P не согласуется с разностью времён S и P",
+-  mag_range: "Магнитуда вне физически возможного диапазона",
+-  amp_range: "Аномально большая амплитуда (>1000 мк/с)",
+-  vel_range: "Скорость Ep Vp/Vs вне допустимого диапазона",
+-  vpvs_range: "Ep Vp/Vs вне диапазона 1.5–2.1",
+-  dist_range: "Расстояние более 3000 км",
+-  date_outlier: "Дата резко выбивается из соседних записей листа — возможна опечатка (год/месяц)",
+-  date_future: "Дата в будущем — вероятна опечатка (год)",
+-  date_time_order: "Время P раньше предыдущей записи при той же дате — возможно, пропущена смена суток (дата неверна)",
+-  manual: "Помечено вручную",
+-};
++const REASONS = new Set(["ocr", "station_mismatch", "near_duplicate", "time_order", "sp_mismatch", "mag_range", "amp_range", "vel_range", "vpvs_range", "dist_range", "date_outlier", "date_future", "date_time_order", "manual"]);
++const FIELDS = new Set(["no", "p_phase", "s_phase", "p_time", "s_time", "origin_time", "s_minus_p", "r_km", "amp_p", "amp_s", "mb", "ml", "ep_vp", "ep_vs", "ep_vp_vs"]);
++
++/** Текст причины пометки записи по её коду (parse:p_time, missing:mb, ocr …) на текущем языке. */
+ export function reasonText(code: string): string {
+-  if (REASONS[code]) return REASONS[code];
++  if (REASONS.has(code)) return tr(`reason.${code}` as Key);
+   const [kind, field] = code.split(":");
+-  const f = FIELDS[field] ?? field;
+-  if (kind === "parse") return `Не удалось распознать значение: ${f} (в базе NULL, исходник сохранён)`;
+-  if (kind === "excel_error") return `В исходном файле ошибка Excel (#VALUE! и т.п.): ${f} — значение не получено (в базе NULL)`;
+-  if (kind === "missing") return `Значение отсутствует: ${f}`;
++  const f = FIELDS.has(field) ? tr(`fieldShort.${field}` as Key) : field;
++  if (kind === "parse" || kind === "excel_error" || kind === "missing") return tr(`reason.${kind}` as Key, { field: f });
+   return code;
+ }
+ export const isoToday = () => new Date().toISOString().slice(0, 10);
+diff --git a/seismo/frontend/src/pages/Dashboard.tsx b/seismo/frontend/src/pages/Dashboard.tsx
+index 4a85397..d93a2af 100644
+--- a/seismo/frontend/src/pages/Dashboard.tsx
++++ b/seismo/frontend/src/pages/Dashboard.tsx
+@@ -5,8 +5,9 @@ import { EventsTable } from "@/components/EventsTable";
+ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+ import { Input, Label } from "@/components/ui/input";
+ import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
++import { useT } from "@/i18n/core";
+ import { api, type SeismicEvent } from "@/lib/api";
+-import { fmtDate, fmtDateTime } from "@/lib/format";
++import { fmtDate, fmtDateTime, fmtInt } from "@/lib/format";
+ import { useAsync } from "@/lib/useAsync";
+ 
+ interface Dash {
+@@ -24,52 +25,53 @@ const ChartCard = ({ title, children }: { title: string; children: React.ReactNo
+ );
+ 
+ export default function Dashboard() {
++  const { t: tt } = useT();
+   const [from, setFrom] = useState(""); const [to, setTo] = useState(""); const [excl, setExcl] = useState(true);
+   const { data: d, error, loading } = useAsync(() => api.get<Dash>("/dashboard", { date_from: from, date_to: to, exclude_flagged: excl }), [from, to, excl]);
+   if (!d) return <>{error ? <ErrorBox message={error} /> : <Spinner />}</>;
+   const t = d.totals;
+   return (
+     <>
+-      <PageHeader title="Dashboard" subtitle={t.first_date ? `Данные в базе: ${fmtDate(t.first_date)} – ${fmtDate(t.last_date)}` : "База пуста — загрузите бюллетени в разделе «Импорт данных»"} actions={loading ? <Spinner /> : null} />
++      <PageHeader title={tt("dash.title")} subtitle={t.first_date ? tt("dash.dataRange", { from: fmtDate(t.first_date), to: fmtDate(t.last_date) }) : tt("dash.empty")} actions={loading ? <Spinner /> : null} />
+       <ErrorBox message={error} />
+       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+-        <StatCard label="Всего событий" value={t.events.toLocaleString("ru-RU")} />
+-        <StatCard label="Станций с данными" value={`${t.stations_with_data} / ${t.stations_total}`} />
+-        <StatCard label="За текущий месяц" value={t.events_month} hint={`на ${fmtDate(t.today)}`} />
+-        <StatCard label="За текущий год" value={t.events_year.toLocaleString("ru-RU")} />
+-        <StatCard label="За выбранный период" value={t.events_in_period.toLocaleString("ru-RU")} />
+-        <StatCard label="Требуют проверки" value={t.flagged} tone={t.flagged ? "warn" : undefined} />
++        <StatCard label={tt("dash.statTotal")} value={fmtInt(t.events)} />
++        <StatCard label={tt("dash.statStations")} value={`${t.stations_with_data} / ${t.stations_total}`} />
++        <StatCard label={tt("dash.statMonth")} value={t.events_month} hint={tt("dash.statMonthHint", { date: fmtDate(t.today) })} />
++        <StatCard label={tt("dash.statYear")} value={fmtInt(t.events_year)} />
++        <StatCard label={tt("dash.statPeriod")} value={fmtInt(t.events_in_period)} />
++        <StatCard label={tt("dash.statFlagged")} value={t.flagged} tone={t.flagged ? "warn" : undefined} />
+       </div>
+-      {t.events > 0 && t.events_month === 0 && <div className="mt-3"><InfoBox>В текущем месяце событий нет. Последние данные в базе — за {fmtDate(t.last_date)}.</InfoBox></div>}
++      {t.events > 0 && t.events_month === 0 && <div className="mt-3"><InfoBox>{tt("dash.noMonth", { date: fmtDate(t.last_date) })}</InfoBox></div>}
+ 
+       <Card className="mt-4 p-4">
+         <div className="flex flex-wrap items-end gap-3">
+-          <div><Label>Период с</Label><Input type="date" value={from || d.period.date_from || ""} onChange={(e) => setFrom(e.target.value)} /></div>
+-          <div><Label>по</Label><Input type="date" value={to || d.period.date_to || ""} onChange={(e) => setTo(e.target.value)} /></div>
+-          <label className="flex items-center gap-2 pb-2 text-sm"><input type="checkbox" checked={excl} onChange={(e) => setExcl(e.target.checked)} /> Не учитывать помеченные записи в графике магнитуд</label>
++          <div><Label>{tt("dash.periodFrom")}</Label><Input type="date" value={from || d.period.date_from || ""} onChange={(e) => setFrom(e.target.value)} /></div>
++          <div><Label>{tt("dash.periodTo")}</Label><Input type="date" value={to || d.period.date_to || ""} onChange={(e) => setTo(e.target.value)} /></div>
++          <label className="flex items-center gap-2 pb-2 text-sm"><input type="checkbox" checked={excl} onChange={(e) => setExcl(e.target.checked)} /> {tt("dash.exclude")}</label>
+         </div>
+       </Card>
+ 
+       <div className="mt-4 grid gap-4 lg:grid-cols-2">
+-        <ChartCard title="События по месяцам (вся база)">
+-          <ResponsiveContainer><BarChart data={d.by_month}><CartesianGrid strokeDasharray="3 3" vertical={false} /><XAxis dataKey="month" fontSize={12} /><YAxis fontSize={12} /><Tooltip /><Bar dataKey="count" name="Событий" fill={BLUE} radius={[4, 4, 0, 0]} /></BarChart></ResponsiveContainer>
++        <ChartCard title={tt("dash.chartByMonth")}>
++          <ResponsiveContainer><BarChart data={d.by_month}><CartesianGrid strokeDasharray="3 3" vertical={false} /><XAxis dataKey="month" fontSize={12} /><YAxis fontSize={12} /><Tooltip /><Bar dataKey="count" name={tt("dash.seriesEvents")} fill={BLUE} radius={[4, 4, 0, 0]} /></BarChart></ResponsiveContainer>
+         </ChartCard>
+-        <ChartCard title="Распределение по станциям (выбранный период)">
+-          <ResponsiveContainer><BarChart data={d.by_station} layout="vertical"><CartesianGrid strokeDasharray="3 3" horizontal={false} /><XAxis type="number" fontSize={12} /><YAxis type="category" dataKey="station" fontSize={12} width={50} /><Tooltip /><Bar dataKey="count" name="Событий" fill={SKY} radius={[0, 4, 4, 0]} /></BarChart></ResponsiveContainer>
++        <ChartCard title={tt("dash.chartByStation")}>
++          <ResponsiveContainer><BarChart data={d.by_station} layout="vertical"><CartesianGrid strokeDasharray="3 3" horizontal={false} /><XAxis type="number" fontSize={12} /><YAxis type="category" dataKey="station" fontSize={12} width={50} /><Tooltip /><Bar dataKey="count" name={tt("dash.seriesEvents")} fill={SKY} radius={[0, 4, 4, 0]} /></BarChart></ResponsiveContainer>
+         </ChartCard>
+-        <ChartCard title={`Динамика магнитуд Mb и ML (среднее за день${d.exclude_flagged ? ", без помеченных" : ""})`}>
+-          <ResponsiveContainer><LineChart data={d.magnitude.map((m) => ({ ...m, date: fmtDate(m.date).slice(0, 5) }))}><CartesianGrid strokeDasharray="3 3" vertical={false} /><XAxis dataKey="date" fontSize={12} /><YAxis fontSize={12} /><Tooltip /><Legend /><Line type="monotone" dataKey="mb_avg" name="Mb (ср.)" stroke={BLUE} dot={false} strokeWidth={2} /><Line type="monotone" dataKey="ml_avg" name="ML (ср.)" stroke={AMBER} dot={false} strokeWidth={2} /></LineChart></ResponsiveContainer>
++        <ChartCard title={d.exclude_flagged ? tt("dash.chartMagnitudeExcl") : tt("dash.chartMagnitude")}>
++          <ResponsiveContainer><LineChart data={d.magnitude.map((m) => ({ ...m, date: fmtDate(m.date).slice(0, 5) }))}><CartesianGrid strokeDasharray="3 3" vertical={false} /><XAxis dataKey="date" fontSize={12} /><YAxis fontSize={12} /><Tooltip /><Legend /><Line type="monotone" dataKey="mb_avg" name={tt("dash.seriesMb")} stroke={BLUE} dot={false} strokeWidth={2} /><Line type="monotone" dataKey="ml_avg" name={tt("dash.seriesMl")} stroke={AMBER} dot={false} strokeWidth={2} /></LineChart></ResponsiveContainer>
+         </ChartCard>
+-        <ChartCard title="События по дням (выбранный период)">
+-          <ResponsiveContainer><BarChart data={d.daily.map((x) => ({ ...x, date: fmtDate(x.date).slice(0, 5) }))}><CartesianGrid strokeDasharray="3 3" vertical={false} /><XAxis dataKey="date" fontSize={12} /><YAxis fontSize={12} /><Tooltip /><Bar dataKey="count" name="Событий" fill={BLUE} radius={[3, 3, 0, 0]} /></BarChart></ResponsiveContainer>
++        <ChartCard title={tt("dash.chartDaily")}>
++          <ResponsiveContainer><BarChart data={d.daily.map((x) => ({ ...x, date: fmtDate(x.date).slice(0, 5) }))}><CartesianGrid strokeDasharray="3 3" vertical={false} /><XAxis dataKey="date" fontSize={12} /><YAxis fontSize={12} /><Tooltip /><Bar dataKey="count" name={tt("dash.seriesEvents")} fill={BLUE} radius={[3, 3, 0, 0]} /></BarChart></ResponsiveContainer>
+         </ChartCard>
+       </div>
+ 
+-      <h2 className="mb-2 mt-6 text-sm font-semibold">Последние импортированные файлы</h2>
+-      <Table><THead><TR><TH>Файл</TH><TH>Станция</TH><TH>Импортировано</TH><TH>Дубликатов</TH><TH>Помечено</TH><TH>Когда</TH></TR></THead>
++      <h2 className="mb-2 mt-6 text-sm font-semibold">{tt("dash.recentImports")}</h2>
++      <Table><THead><TR><TH>{tt("dash.colFile")}</TH><TH>{tt("dash.colStation")}</TH><TH>{tt("dash.colImported")}</TH><TH>{tt("dash.colDups")}</TH><TH>{tt("dash.colFlagged")}</TH><TH>{tt("dash.colWhen")}</TH></TR></THead>
+         <TBody>{d.recent_imports.map((f, i) => <TR key={i}><TD>{f.file}</TD><TD>{f.station}</TD><TD>{f.rows_imported}</TD><TD>{f.rows_duplicate}</TD><TD>{f.rows_flagged}</TD><TD>{fmtDateTime(f.imported_at)}</TD></TR>)}
+-          {!d.recent_imports.length && <TR><TD colSpan={6} className="text-muted-foreground">Импортов ещё не было</TD></TR>}</TBody></Table>
+-      <h2 className="mb-2 mt-6 text-sm font-semibold">Последние зарегистрированные события</h2>
++          {!d.recent_imports.length && <TR><TD colSpan={6} className="text-muted-foreground">{tt("dash.noImports")}</TD></TR>}</TBody></Table>
++      <h2 className="mb-2 mt-6 text-sm font-semibold">{tt("dash.recentEvents")}</h2>
+       <EventsTable events={d.recent_events} />
+     </>
+   );
+diff --git a/seismo/frontend/src/pages/Events.tsx b/seismo/frontend/src/pages/Events.tsx
+index 5a9874c..eff34e2 100644
+--- a/seismo/frontend/src/pages/Events.tsx
++++ b/seismo/frontend/src/pages/Events.tsx
+@@ -6,13 +6,16 @@ import { EventsTable } from "@/components/EventsTable";
+ import { Button } from "@/components/ui/button";
+ import { Card } from "@/components/ui/card";
+ import { Input, Label, Select } from "@/components/ui/input";
++import { useT } from "@/i18n/core";
+ import { api, type Page, type SeismicEvent, type Station } from "@/lib/api";
+ import { useAsync } from "@/lib/useAsync";
+ 
+ const EMPTY = { stations: "", q: "", year: "", month: "", date_from: "", date_to: "", mb_min: "", mb_max: "", ml_min: "", ml_max: "", r_min: "", r_max: "", needs_review: "" };
+-const MONTHS = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
++const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+ 
+ export default function Events() {
++  const { t, locale } = useT();
++  const MONTHS = Array.from({ length: 12 }, (_, i) => cap(new Date(2000, i, 1).toLocaleString(locale, { month: "long" })));
+   const [f, setF] = useState(EMPTY);
+   const [page, setPage] = useState(1);
+   const [sort, setSort] = useState("date"); const [order, setOrder] = useState<"asc" | "desc">("desc");
+@@ -32,32 +35,32 @@ export default function Events() {
+   }
+   return (
+     <>
+-      <PageHeader title="Сейсмологические данные" subtitle="Все импортированные записи бюллетеней" actions={<Button variant="outline" onClick={exportXlsx} disabled={exporting}><Download className="h-4 w-4" /> Excel (с фильтрами)</Button>} />
++      <PageHeader title={t("events.title")} subtitle={t("events.subtitle")} actions={<Button variant="outline" onClick={exportXlsx} disabled={exporting}><Download className="h-4 w-4" /> {t("events.exportXlsx")}</Button>} />
+       <ErrorBox message={error || err} />
+       <Card className="mb-4 space-y-3 p-4">
+         <div className="flex flex-wrap gap-1.5">
+           {stations.data?.map((s) => (
+             <button key={s.code} onClick={() => toggleSt(s.code)} className={`rounded-full border px-3 py-1 text-xs font-medium ${selected.includes(s.code) ? "border-primary bg-primary text-white" : "bg-white hover:bg-muted"}`}>{s.code}</button>
+           ))}
+-          {selected.length > 0 && <button className="px-2 text-xs text-muted-foreground underline" onClick={() => set("stations", "")}>все станции</button>}
++          {selected.length > 0 && <button className="px-2 text-xs text-muted-foreground underline" onClick={() => set("stations", "")}>{t("events.allStations")}</button>}
+         </div>
+         <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-8">
+-          <div><Label>Поиск по станции</Label><Input value={f.q} onChange={(e) => set("q", e.target.value)} placeholder="код / название" /></div>
+-          <div><Label>Год</Label><Input type="number" value={f.year} onChange={(e) => set("year", e.target.value)} placeholder="2026" /></div>
+-          <div><Label>Месяц</Label><Select value={f.month} onChange={(e) => set("month", e.target.value)}><option value="">Все</option>{MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}</Select></div>
+-          <div><Label>Дата с</Label><Input type="date" value={f.date_from} onChange={(e) => set("date_from", e.target.value)} /></div>
+-          <div><Label>Дата по</Label><Input type="date" value={f.date_to} onChange={(e) => set("date_to", e.target.value)} /></div>
+-          <div><Label>Mb от / до</Label><div className="flex gap-1"><Input type="number" step="0.1" value={f.mb_min} onChange={(e) => set("mb_min", e.target.value)} /><Input type="number" step="0.1" value={f.mb_max} onChange={(e) => set("mb_max", e.target.value)} /></div></div>
+-          <div><Label>ML от / до</Label><div className="flex gap-1"><Input type="number" step="0.1" value={f.ml_min} onChange={(e) => set("ml_min", e.target.value)} /><Input type="number" step="0.1" value={f.ml_max} onChange={(e) => set("ml_max", e.target.value)} /></div></div>
+-          <div><Label>R км от / до</Label><div className="flex gap-1"><Input type="number" value={f.r_min} onChange={(e) => set("r_min", e.target.value)} /><Input type="number" value={f.r_max} onChange={(e) => set("r_max", e.target.value)} /></div></div>
++          <div><Label>{t("events.search")}</Label><Input value={f.q} onChange={(e) => set("q", e.target.value)} placeholder={t("events.searchPh")} /></div>
++          <div><Label>{t("events.year")}</Label><Input type="number" value={f.year} onChange={(e) => set("year", e.target.value)} placeholder="2026" /></div>
++          <div><Label>{t("events.month")}</Label><Select value={f.month} onChange={(e) => set("month", e.target.value)}><option value="">{t("events.monthAll")}</option>{MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}</Select></div>
++          <div><Label>{t("events.dateFrom")}</Label><Input type="date" value={f.date_from} onChange={(e) => set("date_from", e.target.value)} /></div>
++          <div><Label>{t("events.dateTo")}</Label><Input type="date" value={f.date_to} onChange={(e) => set("date_to", e.target.value)} /></div>
++          <div><Label>{t("events.mb")}</Label><div className="flex gap-1"><Input type="number" step="0.1" value={f.mb_min} onChange={(e) => set("mb_min", e.target.value)} /><Input type="number" step="0.1" value={f.mb_max} onChange={(e) => set("mb_max", e.target.value)} /></div></div>
++          <div><Label>{t("events.ml")}</Label><div className="flex gap-1"><Input type="number" step="0.1" value={f.ml_min} onChange={(e) => set("ml_min", e.target.value)} /><Input type="number" step="0.1" value={f.ml_max} onChange={(e) => set("ml_max", e.target.value)} /></div></div>
++          <div><Label>{t("events.r")}</Label><div className="flex gap-1"><Input type="number" value={f.r_min} onChange={(e) => set("r_min", e.target.value)} /><Input type="number" value={f.r_max} onChange={(e) => set("r_max", e.target.value)} /></div></div>
+         </div>
+         <div className="flex items-center gap-4">
+-          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.needs_review === "true"} onChange={(e) => set("needs_review", e.target.checked ? "true" : "")} /> Только требующие проверки</label>
+-          <button className="text-xs text-muted-foreground underline" onClick={() => { setF(EMPTY); setPage(1); }}>Сбросить фильтры</button>
++          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.needs_review === "true"} onChange={(e) => set("needs_review", e.target.checked ? "true" : "")} /> {t("events.onlyFlagged")}</label>
++          <button className="text-xs text-muted-foreground underline" onClick={() => { setF(EMPTY); setPage(1); }}>{t("events.reset")}</button>
+           {loading && <Spinner />}
+         </div>
+       </Card>
+-      {data && (data.total === 0 ? <Card className="p-8 text-center text-sm text-muted-foreground">Записей по выбранным условиям нет</Card> : (
++      {data && (data.total === 0 ? <Card className="p-8 text-center text-sm text-muted-foreground">{t("events.none")}</Card> : (
+         <>
+           <EventsTable events={data.items} sort={sort} order={order} onSort={toggleSort} onRowClick={(e) => setOpenId(e.id)} />
+           <Pagination page={page} pageSize={50} total={data.total} onChange={setPage} />
+diff --git a/seismo/frontend/src/pages/Import.tsx b/seismo/frontend/src/pages/Import.tsx
+index d91fc72..51d57fb 100644
+--- a/seismo/frontend/src/pages/Import.tsx
++++ b/seismo/frontend/src/pages/Import.tsx
+@@ -6,6 +6,7 @@ import { Input, Select } from "@/components/ui/input";
+ import { Button } from "@/components/ui/button";
+ import { Card } from "@/components/ui/card";
+ import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
++import { useT, type Key } from "@/i18n/core";
+ import { api, type Station } from "@/lib/api";
+ import { useAuth } from "@/lib/auth";
+ import { fmtDate, fmtDateTime, fmtNum, fmtSize, fmtTime } from "@/lib/format";
+@@ -16,11 +17,13 @@ interface FileInfo { id: number; original_name: string; file_type: string; size_
+ interface Batch { id: number; status: string; created_at: string; committed_at: string | null; created_by: string | null; files_count: number; rows_total: number; rows_imported: number; rows_duplicate: number; rows_error: number; rows_flagged: number; files: FileInfo[] }
+ interface Issue { id: number; file_id: number; row_number: number | null; severity: string; code: string; message: string; raw: unknown }
+ 
+-const METHOD: Record<string, string> = { excel: "Excel", pdf_table: "PDF (таблица)", pdf_text: "PDF (текст)", pdf_ocr: "PDF (OCR)" };
+-const STATUS: Record<string, [string, "success" | "muted" | "danger" | "warn"]> = { new: ["новая", "success"], dup_in_file: ["копия в файле", "muted"], dup_in_db: ["уже в базе", "muted"], dup_sheet: ["дубль с др. листа", "muted"], error: ["ошибка", "danger"] };
++const METHOD: Record<string, Key> = { excel: "import.methodExcel", pdf_table: "import.methodPdfTable", pdf_text: "import.methodPdfText", pdf_ocr: "import.methodPdfOcr" };
++const STATUS: Record<string, [Key, "success" | "muted" | "danger" | "warn"]> = { new: ["import.rowNew", "success"], dup_in_file: ["import.rowDupInFile", "muted"], dup_in_db: ["import.rowDupInDb", "muted"], dup_sheet: ["import.rowDupSheet", "muted"], error: ["import.rowError", "danger"] };
++const SEV_LABEL: Record<string, Key> = { error: "import.sevError", warning: "import.sevWarning", info: "import.sevInfo" };
+ const SEV: Record<string, "danger" | "warn" | "muted"> = { error: "danger", warning: "warn", info: "muted" };
+ 
+ export default function ImportPage() {
++  const { t } = useT();
+   const { canWrite } = useAuth();
+   const input = useRef<HTMLInputElement>(null);
+   const [files, setFiles] = useState<File[]>([]);
+@@ -41,27 +44,27 @@ export default function ImportPage() {
+   }
+   async function cancel() { if (batch) await api.del(`/imports/${batch.id}`).catch(() => undefined); setBatch(null); }
+ 
+-  if (!canWrite) return <><PageHeader title="Импорт данных" /><InfoBox tone="warn">Импорт доступен ролям «Администратор» и «Оператор».</InfoBox><History batches={history.data} canWrite={false} onChanged={history.reload} /></>;
++  if (!canWrite) return <><PageHeader title={t("import.title")} /><InfoBox tone="warn">{t("import.viewerOnly")}</InfoBox><History batches={history.data} canWrite={false} onChanged={history.reload} /></>;
+   const done = batch?.status === "committed";
+   const failedFiles = batch ? batch.files.filter((f) => f.status === "failed").length : 0;
+   const allFailed = !!batch && failedFiles === batch.files.length;
+   return (
+     <>
+-      <PageHeader title="Импорт данных" subtitle="Загрузка бюллетеней в формате Excel (.xlsx) и PDF, в том числе сканов (OCR). Станция определяется по имени файла и колонке «Станция»" />
++      <PageHeader title={t("import.title")} subtitle={t("import.subtitle")} />
+       <ErrorBox message={err} />
+       {!batch && (
+         <Card className="p-5">
+           <div onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={(e) => { e.preventDefault(); setDrag(false); add(e.dataTransfer.files); }}
+             onClick={() => input.current?.click()} className={`cursor-pointer rounded-lg border-2 border-dashed p-10 text-center transition-colors ${drag ? "border-primary bg-accent" : "border-input hover:bg-muted"}`}>
+             <Upload className="mx-auto mb-2 h-8 w-8 text-primary" />
+-            <div className="text-sm font-medium">Перетащите файлы сюда или нажмите для выбора</div>
+-            <div className="mt-1 text-xs text-muted-foreground">Можно выбрать сразу несколько файлов · .xlsx, .pdf</div>
++            <div className="text-sm font-medium">{t("import.dropTitle")}</div>
++            <div className="mt-1 text-xs text-muted-foreground">{t("import.dropHint")}</div>
+             <input ref={input} type="file" multiple accept=".xlsx,.pdf" className="hidden" onChange={(e) => { add(e.target.files); e.target.value = ""; }} />
+           </div>
+           {files.length > 0 && (
+             <div className="mt-4">
+-              <ul className="divide-y rounded-md border text-sm">{files.map((f, i) => <li key={i} className="flex items-center justify-between px-3 py-2"><span><FileUp className="mr-2 inline h-4 w-4 text-muted-foreground" />{f.name} <span className="text-xs text-muted-foreground">{fmtSize(f.size)}</span></span><button onClick={() => setFiles(files.filter((_, j) => j !== i))} aria-label="Убрать"><X className="h-4 w-4" /></button></li>)}</ul>
+-              <div className="mt-3 flex justify-end"><Button onClick={preview} disabled={busy}>{busy ? <Spinner /> : null} Загрузить и проверить ({files.length})</Button></div>
++              <ul className="divide-y rounded-md border text-sm">{files.map((f, i) => <li key={i} className="flex items-center justify-between px-3 py-2"><span><FileUp className="mr-2 inline h-4 w-4 text-muted-foreground" />{f.name} <span className="text-xs text-muted-foreground">{fmtSize(f.size)}</span></span><button onClick={() => setFiles(files.filter((_, j) => j !== i))} aria-label={t("import.remove")}><X className="h-4 w-4" /></button></li>)}</ul>
++              <div className="mt-3 flex justify-end"><Button onClick={preview} disabled={busy}>{busy ? <Spinner /> : null} {t("import.upload", { count: files.length })}</Button></div>
+             </div>
+           )}
+         </Card>
+@@ -69,24 +72,24 @@ export default function ImportPage() {
+ 
+       {batch && (
+         <>
+-          {done && batch.rows_imported === 0 ? <InfoBox tone="warn">Ничего не добавлено в базу. Дубликатов: {batch.rows_duplicate}, ошибок: {batch.rows_error}. Если файл не загрузился, проверьте станцию файла и журнал ниже.</InfoBox>
+-            : done ? <InfoBox><CheckCircle2 className="mr-1 inline h-4 w-4" /> Импорт завершён: добавлено {batch.rows_imported} записей. Пропущено дубликатов: {batch.rows_duplicate}, ошибок: {batch.rows_error}.</InfoBox>
+-            : <InfoBox tone="warn">Предварительный просмотр. В базу ничего ещё не записано — проверьте результат и нажмите «Импортировать».</InfoBox>}
++          {done && batch.rows_imported === 0 ? <InfoBox tone="warn">{t("import.nothingAdded", { dups: batch.rows_duplicate, errors: batch.rows_error })}</InfoBox>
++            : done ? <InfoBox><CheckCircle2 className="mr-1 inline h-4 w-4" /> {t("import.finished", { imported: batch.rows_imported, dups: batch.rows_duplicate, errors: batch.rows_error })}</InfoBox>
++            : <InfoBox tone="warn">{t("import.previewNote")}</InfoBox>}
+           <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+-            <StatCard label="Строк в файлах" value={batch.rows_total} />
+-            <StatCard label={done ? "Импортировано" : "Будет добавлено"} value={batch.rows_imported} />
+-            <StatCard label="Дубликатов (пропуск)" value={batch.rows_duplicate} />
+-            <StatCard label="Ошибочных" value={batch.rows_error} tone={batch.rows_error ? "warn" : undefined} />
+-            <StatCard label="Помечено для проверки" value={batch.rows_flagged} tone={batch.rows_flagged ? "warn" : undefined} />
++            <StatCard label={t("import.statRows")} value={batch.rows_total} />
++            <StatCard label={done ? t("import.statImported") : t("import.statWillAdd")} value={batch.rows_imported} />
++            <StatCard label={t("import.statDups")} value={batch.rows_duplicate} />
++            <StatCard label={t("import.statErrors")} value={batch.rows_error} tone={batch.rows_error ? "warn" : undefined} />
++            <StatCard label={t("import.statFlagged")} value={batch.rows_flagged} tone={batch.rows_flagged ? "warn" : undefined} />
+           </div>
+           <div className="mt-4 flex flex-wrap gap-1.5 border-b">
+             {batch.files.map((f, i) => <button key={f.id} onClick={() => setActive(i)} className={`-mb-px border-b-2 px-3 py-2 text-sm ${i === active ? "border-primary font-semibold text-primary" : "border-transparent text-muted-foreground"}`}>{f.station_code ?? "?"} <span className="text-xs">· {f.original_name}</span></button>)}
+           </div>
+           <FilePanel key={`${batch.files[active].id}-${batch.files[active].station_code}-${batch.status}`} batchId={batch.id} f={batch.files[active]} editable={!done} onBatch={setBatch} />
+-          {!done && allFailed && <InfoBox tone="warn">Импортировать пока нечего: у файла не определена станция (или он не читается). Выберите станцию в жёлтом блоке выше — после этого появятся строки для проверки и кнопка «Импортировать» станет активной.</InfoBox>}
+-          {!done && !allFailed && failedFiles > 0 && <InfoBox tone="warn">Файлов, которые будут пропущены из-за ошибок: {failedFiles}. Остальные будут импортированы.</InfoBox>}
++          {!done && allFailed && <InfoBox tone="warn">{t("import.nothingToImport")}</InfoBox>}
++          {!done && !allFailed && failedFiles > 0 && <InfoBox tone="warn">{t("import.skippedFiles", { count: failedFiles })}</InfoBox>}
+           <div className="mt-4 flex justify-end gap-2">
+-            {done ? <Button onClick={() => setBatch(null)}>Загрузить ещё</Button> : <><Button variant="outline" onClick={cancel} disabled={busy}>Отмена</Button><Button onClick={commit} disabled={busy || allFailed}>{busy ? <Spinner /> : null} Импортировать</Button></>}
++            {done ? <Button onClick={() => setBatch(null)}>{t("import.loadMore")}</Button> : <><Button variant="outline" onClick={cancel} disabled={busy}>{t("common.cancel")}</Button><Button onClick={commit} disabled={busy || allFailed}>{busy ? <Spinner /> : null} {t("import.commit")}</Button></>}
+           </div>
+         </>
+       )}
+@@ -96,6 +99,7 @@ export default function ImportPage() {
+ }
+ 
+ function FilePanel({ batchId, f, editable, onBatch }: { batchId: number; f: FileInfo; editable: boolean; onBatch: (b: Batch) => void }) {
++  const { t } = useT();
+   const [sev, setSev] = useState("");
+   const [sheet, setSheet] = useState(""); const [status, setStatus] = useState("");
+   const [stInput, setStInput] = useState(f.station_hint ?? f.station_code ?? ""); const [stErr, setStErr] = useState<string | null>(null);
+@@ -113,72 +117,73 @@ function FilePanel({ batchId, f, editable, onBatch }: { batchId: number; f: File
+     <div className="mt-4 space-y-4">
+       {editable && !f.station_code && (
+         <div className="rounded-md border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+-          <div className="font-semibold">Станция файла не определена — без неё файл не будет импортирован.</div>
+-          <div className="mt-1">Выберите станцию{(f.station_suggestions?.length ?? 0) > 0 ? " (подобрана по названию файла)" : ""} или впишите код ниже и нажмите «Задать станцию файлу»:</div>
++          <div className="font-semibold">{t("import.noStationTitle")}</div>
++          <div className="mt-1">{t("import.noStationPick", { suggested: (f.station_suggestions?.length ?? 0) > 0 ? t("import.suggested") : "" })}</div>
+           {(f.station_suggestions?.length ?? 0) > 0 && (
+             <div className="mt-2 flex flex-wrap gap-2">
+-              {f.station_suggestions!.map((c) => <Button key={c} size="sm" onClick={() => applyStation(c)}>Использовать {c}</Button>)}
++              {f.station_suggestions!.map((c) => <Button key={c} size="sm" onClick={() => applyStation(c)}>{t("import.use", { code: c })}</Button>)}
+             </div>
+           )}
+         </div>
+       )}
+       <Card className="flex flex-wrap items-center gap-x-6 gap-y-2 p-4 text-sm">
+-        <div><span className="text-muted-foreground">Файл:</span> {f.original_name} ({fmtSize(f.size_bytes)})</div>
+-        <div><span className="text-muted-foreground">Станция:</span> <b>{f.station_code ?? "не определена"}</b>{f.station_hint && <span className="text-xs text-muted-foreground"> (задана вручную)</span>}</div>
++        <div><span className="text-muted-foreground">{t("import.file")}</span> {f.original_name} ({fmtSize(f.size_bytes)})</div>
++        <div><span className="text-muted-foreground">{t("import.station")}</span> <b>{f.station_code ?? t("import.stationUnknown")}</b>{f.station_hint && <span className="text-xs text-muted-foreground">{t("import.stationManual")}</span>}</div>
+         {editable && (
+           <div className="flex items-center gap-1.5">
+-            <Input list={`st-${f.id}`} className="h-8 w-28" placeholder="код" value={stInput} onChange={(e) => setStInput(e.target.value.toUpperCase())} />
++            <Input list={`st-${f.id}`} className="h-8 w-28" placeholder={t("import.codePh")} value={stInput} onChange={(e) => setStInput(e.target.value.toUpperCase())} />
+             <datalist id={`st-${f.id}`}>{stations.data?.map((x) => <option key={x.code} value={x.code} />)}</datalist>
+-            <Button size="sm" variant="outline" disabled={!/^[A-Z][A-Z0-9]{1,7}$/.test(stInput)} onClick={() => applyStation(stInput)}>Задать станцию файлу</Button>
+-            {f.station_hint && <Button size="sm" variant="ghost" onClick={() => applyStation(null)}>Авто</Button>}
++            <Button size="sm" variant="outline" disabled={!/^[A-Z][A-Z0-9]{1,7}$/.test(stInput)} onClick={() => applyStation(stInput)}>{t("import.setStation")}</Button>
++            {f.station_hint && <Button size="sm" variant="ghost" onClick={() => applyStation(null)}>{t("import.auto")}</Button>}
+           </div>
+         )}
+         {stErr && <Badge variant="danger">{stErr}</Badge>}
+-        <div><span className="text-muted-foreground">Метод:</span> {f.parse_method ? METHOD[f.parse_method] : "—"}</div>
+-        <div><span className="text-muted-foreground">Период:</span> {f.period_start ? `${fmtDate(f.period_start)} – ${fmtDate(f.period_end)}` : "—"}</div>
+-        <div>Строк {f.rows_total} · новых {f.rows_imported} · дубликатов {f.rows_duplicate} · ошибок {f.rows_error} · помечено {f.rows_flagged}</div>
++        <div><span className="text-muted-foreground">{t("import.method")}</span> {f.parse_method ? t(METHOD[f.parse_method]) : "—"}</div>
++        <div><span className="text-muted-foreground">{t("import.period")}</span> {f.period_start ? `${fmtDate(f.period_start)} – ${fmtDate(f.period_end)}` : "—"}</div>
++        <div>{t("import.rowsSummary", { total: f.rows_total, new: f.rows_imported, dups: f.rows_duplicate, errors: f.rows_error, flagged: f.rows_flagged })}</div>
+         {f.message && <Badge variant="danger">{f.message}</Badge>}
+-        {f.rows_total === 0 && !f.message && <Badge variant="muted">В файле нет записей</Badge>}
++        {f.rows_total === 0 && !f.message && <Badge variant="muted">{t("import.noRecords")}</Badge>}
+       </Card>
+       {rows.length > 0 && (<>
+         <div className="flex flex-wrap items-center gap-3">
+-          <h3 className="text-sm font-semibold">Записи ({filtered.length}{f.preview?.truncated ? "+" : ""})</h3>
+-          {sheets.length > 1 && <Select className="h-8 w-44" value={sheet} onChange={(e) => setSheet(e.target.value)}><option value="">Все листы ({sheets.length})</option>{sheets.map((x) => <option key={x} value={x}>{x}</option>)}</Select>}
+-          <Select className="h-8 w-44" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">Все статусы</option>{Object.entries(STATUS).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}</Select>
+-          {filtered.length > 500 && <span className="text-xs text-muted-foreground">показаны первые 500 — уточните фильтр</span>}
++          <h3 className="text-sm font-semibold">{t("import.records", { count: `${filtered.length}${f.preview?.truncated ? "+" : ""}` })}</h3>
++          {sheets.length > 1 && <Select className="h-8 w-44" value={sheet} onChange={(e) => setSheet(e.target.value)}><option value="">{t("import.allSheets", { count: sheets.length })}</option>{sheets.map((x) => <option key={x} value={x}>{x}</option>)}</Select>}
++          <Select className="h-8 w-44" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">{t("import.allStatuses")}</option>{Object.entries(STATUS).map(([k, [l]]) => <option key={k} value={k}>{t(l)}</option>)}</Select>
++          {filtered.length > 500 && <span className="text-xs text-muted-foreground">{t("import.firstOnly")}</span>}
+         </div>
+         <div className="max-h-[420px] overflow-auto rounded-md border">
+-          <Table><THead><TR>{sheets.length > 1 && <TH>Лист</TH>}<TH>Стр.</TH><TH>Статус</TH><TH>Дата</TH><TH>P</TH><TH>Очаг</TH><TH className="text-right">S-P</TH><TH className="text-right">R</TH><TH className="text-right">Mb</TH><TH className="text-right">ML</TH><TH>Проверка</TH></TR></THead>
++          <Table><THead><TR>{sheets.length > 1 && <TH>{t("import.colSheet")}</TH>}<TH>{t("import.colRow")}</TH><TH>{t("import.colStatus")}</TH><TH>{t("import.colDate")}</TH><TH>P</TH><TH>{t("import.colOrigin")}</TH><TH className="text-right">S-P</TH><TH className="text-right">R</TH><TH className="text-right">Mb</TH><TH className="text-right">ML</TH><TH>{t("import.colCheck")}</TH></TR></THead>
+             <TBody>{rows.map((r) => (
+               <TR key={r.source_row} className={r.status === "new" ? (r.flags.length ? "bg-amber-50/60" : "") : "text-muted-foreground"}>
+-                {sheets.length > 1 && <TD>{r.sheet}</TD>}<TD>{r.source_row}</TD><TD><Badge variant={STATUS[r.status][1]}>{STATUS[r.status][0]}</Badge></TD>
++                {sheets.length > 1 && <TD>{r.sheet}</TD>}<TD>{r.source_row}</TD><TD><Badge variant={STATUS[r.status][1]}>{t(STATUS[r.status][0])}</Badge></TD>
+                 <TD>{fmtDate(r.event_date)}</TD><TD>{r.p_phase} {fmtTime(r.p_time)}</TD><TD>{fmtTime(r.origin_time)}</TD>
+                 <TD className="text-right">{fmtNum(r.s_minus_p === null ? null : Number(r.s_minus_p), 2)}</TD><TD className="text-right">{fmtNum(r.r_km === null ? null : Number(r.r_km), 1)}</TD>
+                 <TD className="text-right">{fmtNum(r.mb === null ? null : Number(r.mb), 1)}</TD><TD className="text-right">{fmtNum(r.ml === null ? null : Number(r.ml), 1)}</TD>
+                 <TD className="whitespace-normal">{r.error ? <Badge variant="danger">{r.error}</Badge> : r.flags.length ? <ReasonBadges reasons={r.flags} /> : ""}</TD>
+               </TR>))}</TBody></Table>
+         </div></>)}
+-      <div className="flex items-center justify-between"><h3 className="text-sm font-semibold">Журнал файла ({issues.data?.total ?? 0})</h3>
+-        <div className="flex gap-1">{["", "error", "warning", "info"].map((s) => <button key={s} onClick={() => setSev(s)} className={`rounded-full border px-3 py-0.5 text-xs ${sev === s ? "border-primary bg-primary text-white" : "bg-white"}`}>{s ? { error: "Ошибки", warning: "Предупреждения", info: "Инфо" }[s] : "Все"}</button>)}</div></div>
+-      {issues.data && issues.data.items.length > 0 && <div className="max-h-72 overflow-auto rounded-md border bg-white text-sm">{issues.data.items.map((i) => <div key={i.id} className="flex gap-3 border-b px-3 py-1.5 last:border-0"><Badge variant={SEV[i.severity]}>{i.severity}</Badge><span className="w-14 shrink-0 text-muted-foreground">{i.row_number ? `стр. ${i.row_number}` : ""}</span><span>{i.message}</span></div>)}</div>}
++      <div className="flex items-center justify-between"><h3 className="text-sm font-semibold">{t("import.fileLog", { count: issues.data?.total ?? 0 })}</h3>
++        <div className="flex gap-1">{["", "error", "warning", "info"].map((s) => <button key={s} onClick={() => setSev(s)} className={`rounded-full border px-3 py-0.5 text-xs ${sev === s ? "border-primary bg-primary text-white" : "bg-white"}`}>{s ? t(SEV_LABEL[s]) : t("import.sevAll")}</button>)}</div></div>
++      {issues.data && issues.data.items.length > 0 && <div className="max-h-72 overflow-auto rounded-md border bg-white text-sm">{issues.data.items.map((i) => <div key={i.id} className="flex gap-3 border-b px-3 py-1.5 last:border-0"><Badge variant={SEV[i.severity]}>{i.severity}</Badge><span className="w-14 shrink-0 text-muted-foreground">{i.row_number ? t("import.rowPrefix", { row: i.row_number }) : ""}</span><span>{i.message}</span></div>)}</div>}
+     </div>
+   );
+ }
+ 
+ function History({ batches, canWrite, onChanged }: { batches: Batch[] | null; canWrite: boolean; onChanged: () => void }) {
++  const { t } = useT();
+   async function rollback(b: Batch) {
+-    if (!confirm(`Откатить импорт №${b.id}?\n\nБудут удалены все записи, добавленные этим импортом (${b.rows_imported}), включая изменённые вручную. Файлы можно будет импортировать заново.`)) return;
++    if (!confirm(t("import.confirmRollback", { id: b.id, count: b.rows_imported }))) return;
+     try { await api.post(`/imports/${b.id}/rollback`); onChanged(); } catch (e) { alert((e as Error).message); }
+   }
+   return (
+     <>
+-      <h2 className="mb-2 mt-8 text-sm font-semibold">История импортов</h2>
+-      <Table><THead><TR><TH>№</TH><TH>Дата</TH><TH>Пользователь</TH><TH>Файлы</TH><TH>Строк</TH><TH>Добавлено</TH><TH>Дубликатов</TH><TH>Ошибок</TH><TH>Статус</TH><TH /></TR></THead>
++      <h2 className="mb-2 mt-8 text-sm font-semibold">{t("import.history")}</h2>
++      <Table><THead><TR><TH>{t("import.hNo")}</TH><TH>{t("import.hDate")}</TH><TH>{t("import.hUser")}</TH><TH>{t("import.hFiles")}</TH><TH>{t("import.hRows")}</TH><TH>{t("import.hAdded")}</TH><TH>{t("import.hDups")}</TH><TH>{t("import.hErrors")}</TH><TH>{t("import.hStatus")}</TH><TH /></TR></THead>
+         <TBody>{batches?.map((b) => <TR key={b.id}><TD>{b.id}</TD><TD>{fmtDateTime(b.committed_at ?? b.created_at)}</TD><TD>{b.created_by ?? "—"}</TD>
+           <TD className="whitespace-normal">{b.files.map((f) => f.original_name).join(", ")}</TD><TD>{b.rows_total}</TD><TD>{b.rows_imported}</TD><TD>{b.rows_duplicate}</TD><TD>{b.rows_error}</TD>
+-          <TD><Badge variant={b.status === "committed" ? "success" : b.status === "rolled_back" ? "muted" : "danger"}>{b.status === "committed" ? "Выполнен" : b.status === "rolled_back" ? "Откачен" : "Отменён (ошибка)"}</Badge></TD>
+-          <TD>{canWrite && b.status === "committed" && <Button variant="ghost" size="sm" onClick={() => rollback(b)}>Откатить</Button>}</TD></TR>)}
+-          {batches && !batches.length && <TR><TD colSpan={10} className="text-muted-foreground">Импортов ещё не было</TD></TR>}</TBody></Table>
++          <TD><Badge variant={b.status === "committed" ? "success" : b.status === "rolled_back" ? "muted" : "danger"}>{b.status === "committed" ? t("import.stCommitted") : b.status === "rolled_back" ? t("import.stRolledBack") : t("import.stFailed")}</Badge></TD>
++          <TD>{canWrite && b.status === "committed" && <Button variant="ghost" size="sm" onClick={() => rollback(b)}>{t("import.rollback")}</Button>}</TD></TR>)}
++          {batches && !batches.length && <TR><TD colSpan={10} className="text-muted-foreground">{t("import.hNone")}</TD></TR>}</TBody></Table>
+     </>
+   );
+ }
+diff --git a/seismo/frontend/src/pages/Login.tsx b/seismo/frontend/src/pages/Login.tsx
+index 061cd87..972eab2 100644
+--- a/seismo/frontend/src/pages/Login.tsx
++++ b/seismo/frontend/src/pages/Login.tsx
+@@ -4,10 +4,13 @@ import { ErrorBox } from "@/components/common";
+ import { Button } from "@/components/ui/button";
+ import { Card } from "@/components/ui/card";
+ import { Input, Label } from "@/components/ui/input";
++import LanguageSwitcher from "@/i18n/LanguageSwitcher";
++import { useT } from "@/i18n/core";
+ import { useAuth } from "@/lib/auth";
+ 
+ export default function Login() {
+   const { login } = useAuth();
++  const { t } = useT();
+   const [username, setU] = useState("");
+   const [password, setP] = useState("");
+   const [error, setError] = useState<string | null>(null);
+@@ -19,18 +22,19 @@ export default function Login() {
+     try { await login(username.trim(), password); } catch (err) { setError((err as Error).message); } finally { setBusy(false); }
+   }
+   return (
+-    <div className="flex min-h-screen items-center justify-center bg-slate-100 p-4">
++    <div className="relative flex min-h-screen items-center justify-center bg-slate-100 p-4">
++      <LanguageSwitcher className="absolute right-4 top-4" />
+       <Card className="w-full max-w-sm p-8">
+         <div className="mb-6 flex flex-col items-center gap-2">
+           <div className="rounded-full bg-accent p-3 text-primary"><Activity className="h-6 w-6" /></div>
+           <h1 className="text-lg font-semibold">Seismo</h1>
+-          <p className="text-center text-sm text-muted-foreground">Учёт и анализ сейсмологических бюллетеней</p>
++          <p className="text-center text-sm text-muted-foreground">{t("app.subtitle")}</p>
+         </div>
+         <ErrorBox message={error} />
+         <form onSubmit={submit} className="space-y-4">
+-          <div><Label htmlFor="u">Логин</Label><Input id="u" autoFocus autoComplete="username" value={username} onChange={(e) => setU(e.target.value)} required /></div>
+-          <div><Label htmlFor="p">Пароль</Label><Input id="p" type="password" autoComplete="current-password" value={password} onChange={(e) => setP(e.target.value)} required /></div>
+-          <Button className="w-full" disabled={busy}>{busy ? "Вход…" : "Войти"}</Button>
++          <div><Label htmlFor="u">{t("login.username")}</Label><Input id="u" autoFocus autoComplete="username" value={username} onChange={(e) => setU(e.target.value)} required /></div>
++          <div><Label htmlFor="p">{t("login.password")}</Label><Input id="p" type="password" autoComplete="current-password" value={password} onChange={(e) => setP(e.target.value)} required /></div>
++          <Button className="w-full" disabled={busy}>{busy ? t("login.busy") : t("login.submit")}</Button>
+         </form>
+       </Card>
+     </div>
+diff --git a/seismo/frontend/src/pages/Reports.tsx b/seismo/frontend/src/pages/Reports.tsx
+index e8e0244..ec80240 100644
+--- a/seismo/frontend/src/pages/Reports.tsx
++++ b/seismo/frontend/src/pages/Reports.tsx
+@@ -6,8 +6,9 @@ import { EventsTable } from "@/components/EventsTable";
+ import { Button } from "@/components/ui/button";
+ import { Card } from "@/components/ui/card";
+ import { Input, Label } from "@/components/ui/input";
++import { useT } from "@/i18n/core";
+ import { api, type SeismicEvent, type Station } from "@/lib/api";
+-import { fmtDate, fmtDateTime } from "@/lib/format";
++import { fmtDate, fmtDateTime, fmtInt } from "@/lib/format";
+ import { useAsync } from "@/lib/useAsync";
+ 
+ interface Report {
+@@ -16,6 +17,7 @@ interface Report {
+ }
+ 
+ export default function Reports() {
++  const { t } = useT();
+   const year0 = new Date().getFullYear();
+   const [year, setYear] = useState(String(year0));
+   const [from, setFrom] = useState(`${year0}-01-01`); const [to, setTo] = useState(`${year0}-12-31`);
+@@ -40,21 +42,21 @@ export default function Reports() {
+   }
+   return (
+     <>
+-      <PageHeader title="Отчёты" subtitle="Отчёт формируется из PostgreSQL за выбранный период; значения выводятся как в бюллетенях, без пересчёта" />
++      <PageHeader title={t("reports.title")} subtitle={t("reports.subtitle")} />
+       <Card className="mb-4 p-4">
+         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+-          <div><Label>Год</Label><Input type="number" value={year} onChange={(e) => setYear(e.target.value)} /></div>
+-          <div><Label>Начальная дата</Label><Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></div>
+-          <div><Label>Конечная дата</Label><Input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></div>
+-          <div><Label>Вид отчёта</Label>
+-            <div className="flex overflow-hidden rounded-md border">{([["single", "Единая таблица"], ["split", "По станциям"]] as const).map(([k, l]) => <button key={k} onClick={() => setLayout(k)} className={`flex-1 px-2 py-2 text-xs font-medium ${layout === k ? "bg-primary text-white" : "bg-white"}`}>{l}</button>)}</div></div>
++          <div><Label>{t("reports.year")}</Label><Input type="number" value={year} onChange={(e) => setYear(e.target.value)} /></div>
++          <div><Label>{t("reports.from")}</Label><Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></div>
++          <div><Label>{t("reports.to")}</Label><Input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></div>
++          <div><Label>{t("reports.layout")}</Label>
++            <div className="flex overflow-hidden rounded-md border">{([["single", t("reports.single")], ["split", t("reports.split")]] as const).map(([k, l]) => <button key={k} onClick={() => setLayout(k)} className={`flex-1 px-2 py-2 text-xs font-medium ${layout === k ? "bg-primary text-white" : "bg-white"}`}>{l}</button>)}</div></div>
+         </div>
+-        <div className="mt-3"><Label>Станции {sel.length === 0 && "(выбраны все)"}</Label>
++        <div className="mt-3"><Label>{t("reports.stations")} {sel.length === 0 && t("reports.allSelected")}</Label>
+           <div className="flex flex-wrap gap-1.5">{stations.data?.map((s) => <button key={s.code} onClick={() => toggle(s.code)} className={`rounded-full border px-3 py-1 text-xs font-medium ${sel.includes(s.code) ? "border-primary bg-primary text-white" : "bg-white hover:bg-muted"}`}>{s.code}</button>)}
+-            {sel.length > 0 && <button className="px-2 text-xs text-muted-foreground underline" onClick={() => setSel([])}>все станции</button>}</div></div>
++            {sel.length > 0 && <button className="px-2 text-xs text-muted-foreground underline" onClick={() => setSel([])}>{t("reports.allStations")}</button>}</div></div>
+         <div className="mt-4 flex flex-wrap gap-2">
+-          <Button onClick={build} disabled={busy}>{busy ? <Spinner /> : <FileSpreadsheet className="h-4 w-4" />} Сформировать отчёт</Button>
+-          <Button variant="outline" onClick={download}><Download className="h-4 w-4" /> Скачать Excel</Button>
++          <Button onClick={build} disabled={busy}>{busy ? <Spinner /> : <FileSpreadsheet className="h-4 w-4" />} {t("reports.build")}</Button>
++          <Button variant="outline" onClick={download}><Download className="h-4 w-4" /> {t("reports.download")}</Button>
+         </div>
+       </Card>
+       <ErrorBox message={err} />
+@@ -62,16 +64,16 @@ export default function Reports() {
+         <>
+           <Card className="mb-4 p-5">
+             <h2 className="text-base font-semibold">{rep.title}</h2>
+-            <div className="mt-1 text-sm text-muted-foreground">Период: {fmtDate(rep.period.date_from)} – {fmtDate(rep.period.date_to)} · Сформирован: {fmtDateTime(rep.generated_at)} · Событий: <b className="text-foreground">{rep.total.toLocaleString("ru-RU")}</b></div>
++            <div className="mt-1 text-sm text-muted-foreground">{t("reports.period", { from: fmtDate(rep.period.date_from), to: fmtDate(rep.period.date_to) })} · {t("reports.generated", { at: fmtDateTime(rep.generated_at) })} · {t("reports.eventsCount")}<b className="text-foreground">{fmtInt(rep.total)}</b></div>
+             <div className="mt-3 flex flex-wrap gap-2 text-xs">{rep.stations.map((s) => <span key={s.code} className="rounded-md border bg-muted px-2 py-1"><b>{s.code}</b>{s.name ? ` · ${s.name}` : ""}: {s.count}</span>)}</div>
+           </Card>
+-          {rep.total > 0 && <p className="mb-2 text-xs text-muted-foreground">Нажмите на строку — откроется карточка записи: там можно исправить время P, S, время в очаге и другие значения, если в бюллетене ошибка. Отчёт обновится сразу после сохранения.</p>}
+-          {rep.message && <InfoBox tone="warn">{rep.message}. Проверьте период и выбранные станции — например, импортированные данные могут относиться к другому году.</InfoBox>}
+-          {rep.truncated && <InfoBox tone="warn">В предпросмотре показаны первые {rep.events.length.toLocaleString("ru-RU")} записей из {rep.total.toLocaleString("ru-RU")}. Файл Excel содержит все записи.</InfoBox>}
++          {rep.total > 0 && <p className="mb-2 text-xs text-muted-foreground">{t("reports.clickHint")}</p>}
++          {rep.message && <InfoBox tone="warn">{rep.message}{t("reports.checkPeriod")}</InfoBox>}
++          {rep.truncated && <InfoBox tone="warn">{t("reports.truncated", { shown: fmtInt(rep.events.length), total: fmtInt(rep.total) })}</InfoBox>}
+           {rep.total > 0 && (layout === "single" ? <EventsTable events={rep.events} onRowClick={(e) => setOpenId(e.id)} /> : rep.stations.map((s) => {
+             const ev = rep.events.filter((e) => e.station_code === s.code);
+             return <div key={s.code} className="mb-6"><h3 className="mb-2 text-sm font-semibold">{s.code}{s.name ? ` — ${s.name}` : ""} <span className="font-normal text-muted-foreground">({s.count})</span></h3>
+-              {ev.length ? <EventsTable events={ev} hideStation onRowClick={(e) => setOpenId(e.id)} /> : <div className="rounded-md border bg-white p-4 text-sm text-muted-foreground">Нет данных за период</div>}</div>;
++              {ev.length ? <EventsTable events={ev} hideStation onRowClick={(e) => setOpenId(e.id)} /> : <div className="rounded-md border bg-white p-4 text-sm text-muted-foreground">{t("reports.noDataPeriod")}</div>}</div>;
+           }))}
+         </>
+       )}
+diff --git a/seismo/frontend/src/pages/Settings.tsx b/seismo/frontend/src/pages/Settings.tsx
+index adecf0b..bf8e42f 100644
+--- a/seismo/frontend/src/pages/Settings.tsx
++++ b/seismo/frontend/src/pages/Settings.tsx
+@@ -5,29 +5,31 @@ import { Button } from "@/components/ui/button";
+ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+ import { Input, Label } from "@/components/ui/input";
+ import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
++import { useT } from "@/i18n/core";
+ import { api } from "@/lib/api";
+ import { useAuth } from "@/lib/auth";
+ import { fmtDateTime, fmtSize } from "@/lib/format";
+ import { useAsync } from "@/lib/useAsync";
+ 
+ export default function SettingsPage() {
++  const { t } = useT();
+   const { user, isAdmin, logout } = useAuth();
+   const [old, setOld] = useState(""); const [nw, setNw] = useState(""); const [msg, setMsg] = useState<string | null>(null); const [err, setErr] = useState<string | null>(null);
+ 
+   async function change(e: FormEvent) {
+     e.preventDefault(); setErr(null); setMsg(null);
+-    try { await api.post("/auth/change-password", { old_password: old, new_password: nw }); setMsg("Пароль изменён. Выполните вход заново."); setTimeout(logout, 1500); } catch (x) { setErr((x as Error).message); }
++    try { await api.post("/auth/change-password", { old_password: old, new_password: nw }); setMsg(t("settings.passwordChanged")); setTimeout(logout, 1500); } catch (x) { setErr((x as Error).message); }
+   }
+   return (
+     <>
+-      <PageHeader title="Настройки" subtitle={`Учётная запись: ${user?.username}`} />
++      <PageHeader title={t("settings.title")} subtitle={t("settings.account", { name: user?.username ?? "" })} />
+       <div className="grid gap-4 lg:grid-cols-2">
+-        <Card><CardHeader><CardTitle>Смена пароля</CardTitle></CardHeader><CardContent>
++        <Card><CardHeader><CardTitle>{t("settings.changePassword")}</CardTitle></CardHeader><CardContent>
+           <ErrorBox message={err} />{msg && <InfoBox>{msg}</InfoBox>}
+           <form onSubmit={change} className="space-y-3">
+-            <div><Label>Текущий пароль</Label><Input type="password" value={old} onChange={(e) => setOld(e.target.value)} required autoComplete="current-password" /></div>
+-            <div><Label>Новый пароль (не менее 8 символов)</Label><Input type="password" minLength={8} value={nw} onChange={(e) => setNw(e.target.value)} required autoComplete="new-password" /></div>
+-            <Button>Изменить пароль</Button>
++            <div><Label>{t("settings.currentPassword")}</Label><Input type="password" value={old} onChange={(e) => setOld(e.target.value)} required autoComplete="current-password" /></div>
++            <div><Label>{t("settings.newPassword")}</Label><Input type="password" minLength={8} value={nw} onChange={(e) => setNw(e.target.value)} required autoComplete="new-password" /></div>
++            <Button>{t("settings.changeBtn")}</Button>
+           </form></CardContent></Card>
+         {isAdmin && <Backups />}
+       </div>
+@@ -37,28 +39,30 @@ export default function SettingsPage() {
+ }
+ 
+ function Backups() {
++  const { t } = useT();
+   const { data, error, reload } = useAsync(() => api.get<{ name: string; size: number; created_at: string }[]>("/admin/backups"), []);
+   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
+   async function create() { setBusy(true); setErr(null); try { await api.post("/admin/backups"); reload(); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); } }
+   return (
+-    <Card><CardHeader><CardTitle>Резервное копирование БД</CardTitle></CardHeader><CardContent>
++    <Card><CardHeader><CardTitle>{t("settings.backup")}</CardTitle></CardHeader><CardContent>
+       <ErrorBox message={error || err} />
+-      <Button onClick={create} disabled={busy}>{busy ? <Spinner /> : <DatabaseBackup className="h-4 w-4" />} Создать копию (pg_dump)</Button>
++      <Button onClick={create} disabled={busy}>{busy ? <Spinner /> : <DatabaseBackup className="h-4 w-4" />} {t("settings.backupCreate")}</Button>
+       <ul className="mt-3 divide-y text-sm">{data?.map((b) => <li key={b.name} className="flex items-center justify-between py-2"><span>{b.name} <span className="text-xs text-muted-foreground">{fmtSize(b.size)} · {fmtDateTime(b.created_at)}</span></span>
+         <Button variant="ghost" size="icon" onClick={() => api.download(`/admin/backups/${b.name}`, undefined, b.name)}><Download className="h-4 w-4" /></Button></li>)}
+-        {data && !data.length && <li className="py-2 text-muted-foreground">Копий пока нет</li>}</ul>
+-      <p className="mt-3 text-xs text-muted-foreground">Восстановление: <code>docker compose exec -T db pg_restore -U seismo -d seismo --clean &lt; backups/файл.dump</code></p>
++        {data && !data.length && <li className="py-2 text-muted-foreground">{t("settings.backupNone")}</li>}</ul>
++      <p className="mt-3 text-xs text-muted-foreground">{t("settings.restore")}<code>docker compose exec -T db pg_restore -U seismo -d seismo --clean &lt; backups/{t("settings.restoreFile")}</code></p>
+     </CardContent></Card>
+   );
+ }
+ 
+ function Audit() {
++  const { t } = useT();
+   const [page, setPage] = useState(1);
+   const { data } = useAsync(() => api.get<{ total: number; items: { id: number; created_at: string; username: string | null; action: string; entity_type: string | null; entity_id: string | null; details: unknown; ip: string | null }[] }>("/admin/audit", { page, page_size: 20 }), [page]);
+   return (
+     <>
+-      <h2 className="mb-2 mt-8 text-sm font-semibold">Журнал действий пользователей</h2>
+-      {data && <><Table><THead><TR><TH>Время</TH><TH>Пользователь</TH><TH>Действие</TH><TH>Объект</TH><TH>Детали</TH><TH>IP</TH></TR></THead>
++      <h2 className="mb-2 mt-8 text-sm font-semibold">{t("settings.audit")}</h2>
++      {data && <><Table><THead><TR><TH>{t("settings.aTime")}</TH><TH>{t("settings.aUser")}</TH><TH>{t("settings.aAction")}</TH><TH>{t("settings.aObject")}</TH><TH>{t("settings.aDetails")}</TH><TH>IP</TH></TR></THead>
+         <TBody>{data.items.map((a) => <TR key={a.id}><TD>{fmtDateTime(a.created_at)}</TD><TD>{a.username ?? "—"}</TD><TD>{a.action}</TD><TD>{a.entity_type ? `${a.entity_type} #${a.entity_id ?? ""}` : "—"}</TD>
+           <TD className="max-w-md truncate text-xs text-muted-foreground" title={JSON.stringify(a.details)}>{a.details ? JSON.stringify(a.details) : ""}</TD><TD>{a.ip}</TD></TR>)}</TBody></Table>
+         <Pagination page={page} pageSize={20} total={data.total} onChange={setPage} /></>}
+diff --git a/seismo/frontend/src/pages/Stations.tsx b/seismo/frontend/src/pages/Stations.tsx
+index b775304..153422a 100644
+--- a/seismo/frontend/src/pages/Stations.tsx
++++ b/seismo/frontend/src/pages/Stations.tsx
+@@ -7,19 +7,15 @@ import { Button } from "@/components/ui/button";
+ import { Dialog, DialogContent } from "@/components/ui/dialog";
+ import { Input, Label, Select } from "@/components/ui/input";
+ import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
++import { tn, useT } from "@/i18n/core";
+ import { api, type Station } from "@/lib/api";
+ import { useAuth } from "@/lib/auth";
+-import { fmtDate } from "@/lib/format";
++import { fmtDate, fmtInt } from "@/lib/format";
+ import { useAsync } from "@/lib/useAsync";
+ 
+ interface GroupInfo { code: string; name: string | null; stations_count: number; events_count: number }
+ interface GroupsResp { groups: GroupInfo[]; total: { stations_count: number; events_count: number } }
+ 
+-const plural = (n: number, one: string, few: string, many: string) => {
+-  const m10 = n % 10, m100 = n % 100;
+-  return m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20) ? few : many;
+-};
+-
+ function GroupCard({ active, onClick, icon: Icon, title, caption, stations, events }: {
+   active: boolean; onClick: () => void; icon: LucideIcon; title: string; caption?: string | null; stations: number; events: number;
+ }) {
+@@ -32,7 +28,7 @@ function GroupCard({ active, onClick, icon: Icon, title, caption, stations, even
+         <div className="truncate text-lg font-semibold tracking-tight">{title}</div>
+         {caption && <div className={`truncate text-xs ${active ? "text-white/80" : "text-muted-foreground"}`}>{caption}</div>}
+         <div className={`mt-0.5 text-sm ${active ? "text-white/90" : "text-muted-foreground"}`}>
+-          {stations} {plural(stations, "станция", "станции", "станций")} · {events.toLocaleString("ru-RU")} {plural(events, "запись", "записи", "записей")}
++          {stations} {tn("plural.station", stations)} · {fmtInt(events)} {tn("plural.record", events)}
+         </div>
+       </div>
+     </button>
+@@ -40,6 +36,7 @@ function GroupCard({ active, onClick, icon: Icon, title, caption, stations, even
+ }
+ 
+ export default function Stations() {
++  const { t } = useT();
+   const { canWrite, isAdmin } = useAuth();
+   const [params, setParams] = useSearchParams();
+   const group = params.get("group") ?? "";                       // "" — «Все станции»
+@@ -51,7 +48,7 @@ export default function Stations() {
+ 
+   const [dlg, setDlg] = useState<Partial<Station> | null>(null);
+   const [err, setErr] = useState<string | null>(null);
+-  const [form, setForm] = useState({ code: "", name: "", aliases: "", group: "" });
++  const [form, setForm] = useState({ code: "", name: "", group: "" });
+   const [bulk, setBulk] = useState(false); const [bulkText, setBulkText] = useState(""); const [bulkGroup, setBulkGroup] = useState("");
+   const [bulkRes, setBulkRes] = useState<{ created: string[]; skipped: { code: string; station: string }[]; invalid: string[] } | null>(null);
+   const [bulkErr, setBulkErr] = useState<string | null>(null);
+@@ -65,35 +62,35 @@ export default function Stations() {
+   }
+   const open = (s?: Station) => {
+     setErr(null); setDlg(s ?? {});
+-    setForm({ code: s?.code ?? "", name: s?.name ?? "", aliases: (s?.aliases ?? []).join(", "), group: s ? (s.group_code ?? "") : group });
++    setForm({ code: s?.code ?? "", name: s?.name ?? "", group: s ? (s.group_code ?? "") : group });
+   };
+   async function save() {
+     setErr(null);
+-    const aliases = form.aliases.split(",").map((a) => a.trim()).filter(Boolean);
+     try {
+-      if (dlg?.id) await api.patch(`/stations/${dlg.id}`, { name: form.name, aliases, group_code: form.group || null });
+-      else await api.post("/stations", { code: form.code, name: form.name || null, aliases, group_code: form.group || null });
++      // алиасы в интерфейсе не показываются и не меняются: при правке поле не отправляется, и сервер оставляет прежние
++      if (dlg?.id) await api.patch(`/stations/${dlg.id}`, { name: form.name, group_code: form.group || null });
++      else await api.post("/stations", { code: form.code, name: form.name || null, group_code: form.group || null });
+       setDlg(null); reloadAll();
+     } catch (e) { setErr((e as Error).message); }
+   }
+   async function toggle(s: Station) { await api.patch(`/stations/${s.id}`, { is_active: !s.is_active }).catch((e) => setErr(e.message)); reloadAll(); }
+   async function remove(s: Station) {
+-    if (!confirm(`Удалить станцию ${s.code}?`)) return;
++    if (!confirm(t("stations.confirmDelete", { code: s.code }))) return;
+     try { await api.del(`/stations/${s.id}`); reloadAll(); } catch (e) { alert((e as Error).message); }
+   }
+   const GroupSelect = ({ value, onChange }: { value: string; onChange: (v: string) => void }) => (
+     <Select value={value} onChange={(e) => onChange(e.target.value)}>
+-      <option value="">— без группы —</option>
++      <option value="">{t("stations.noGroup")}</option>
+       {list.map((g) => <option key={g.code} value={g.code}>{g.code}</option>)}
+     </Select>
+   );
+ 
+   return (
+     <>
+-      <PageHeader title="Сейсмостанции" subtitle="Выберите группу, чтобы увидеть только её станции, или «Все станции». Новые станции создаются и автоматически при импорте"
++      <PageHeader title={t("stations.title")} subtitle={t("stations.subtitle")}
+         actions={canWrite && <>
+-          <Button variant="outline" onClick={() => { setBulk(true); setBulkText(""); setBulkRes(null); setBulkErr(null); setBulkGroup(group); }}><ListPlus className="h-4 w-4" /> Добавить списком</Button>
+-          <Button onClick={() => open()}><Plus className="h-4 w-4" /> Добавить станцию</Button></>} />
++          <Button variant="outline" onClick={() => { setBulk(true); setBulkText(""); setBulkRes(null); setBulkErr(null); setBulkGroup(group); }}><ListPlus className="h-4 w-4" /> {t("stations.addBulk")}</Button>
++          <Button onClick={() => open()}><Plus className="h-4 w-4" /> {t("stations.add")}</Button></>} />
+ 
+       {/* сверху: AGMK, NGMK и «Все станции» */}
+       <div className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+@@ -101,39 +98,38 @@ export default function Stations() {
+           <GroupCard key={g.code} active={group === g.code} onClick={() => select(g.code)} icon={Building2}
+             title={g.code} caption={g.name} stations={g.stations_count} events={g.events_count} />
+         ))}
+-        <GroupCard active={group === ""} onClick={() => select("")} icon={LayoutGrid} title="Все станции"
++        <GroupCard active={group === ""} onClick={() => select("")} icon={LayoutGrid} title={t("stations.all")}
+           stations={groups.data?.total.stations_count ?? 0} events={groups.data?.total.events_count ?? 0} />
+       </div>
+ 
+       <ErrorBox message={error || (dlg ? null : err)} />
+-      {group && error && <Button variant="outline" size="sm" className="mb-4" onClick={() => select("")}>Показать все станции</Button>}
++      {group && error && <Button variant="outline" size="sm" className="mb-4" onClick={() => select("")}>{t("stations.showAll")}</Button>}
+       {!data ? (error ? null : <Spinner />) : (
+         <>
+           <div className="mb-2 flex items-baseline gap-2">
+-            <h2 className="text-sm font-semibold">{group ? `Станции группы ${group}` : "Все станции"}</h2>
++            <h2 className="text-sm font-semibold">{group ? t("stations.groupTitle", { group }) : t("stations.all")}</h2>
+             <span className="text-sm text-muted-foreground">{data.length}</span>
+           </div>
+           {data.length === 0 ? (
+             <div className="rounded-lg border bg-white p-10 text-center text-sm text-muted-foreground">
+-              В группе {current?.code ?? group} пока нет станций.{canWrite && " Добавьте их кнопкой «Добавить станцию» или назначьте группу существующим станциям (карандаш в строке)."}
++              {t("stations.emptyGroup", { group: current?.code ?? group })}{canWrite && t("stations.emptyGroupHint")}
+             </div>
+           ) : (
+             <Table>
+-              <THead><TR><TH>Код</TH>{!group && <TH>Группа</TH>}<TH>Название</TH><TH>Алиасы в данных</TH><TH>Записей</TH><TH>Помечено</TH><TH>Период данных</TH><TH>Статус</TH><TH /></TR></THead>
++              <THead><TR><TH>{t("stations.colCode")}</TH>{!group && <TH>{t("stations.colGroup")}</TH>}<TH>{t("stations.colName")}</TH><TH>{t("stations.colRecords")}</TH><TH>{t("stations.colFlagged")}</TH><TH>{t("stations.colPeriod")}</TH><TH>{t("stations.colStatus")}</TH><TH /></TR></THead>
+               <TBody>{data.map((s) => (
+                 <TR key={s.id}>
+                   <TD className="font-semibold">{s.code}</TD>
+                   {!group && <TD>{s.group_code ? <Badge>{s.group_code}</Badge> : <span className="text-muted-foreground">—</span>}</TD>}
+-                  <TD>{s.name || <span className="text-muted-foreground">не задано</span>}</TD>
+-                  <TD>{s.aliases.join(", ") || "—"}</TD>
+-                  <TD>{s.events_count.toLocaleString("ru-RU")}</TD>
++                  <TD>{s.name || <span className="text-muted-foreground">{t("common.notSet")}</span>}</TD>
++                  <TD>{fmtInt(s.events_count)}</TD>
+                   <TD>{s.flagged_count ? <Badge variant="warn">{s.flagged_count}</Badge> : 0}</TD>
+-                  <TD>{s.first_date ? `${fmtDate(s.first_date)} – ${fmtDate(s.last_date)}` : <span className="text-muted-foreground">нет данных</span>}</TD>
+-                  <TD><Badge variant={s.is_active ? "success" : "muted"}>{s.is_active ? "Активна" : "Отключена"}</Badge></TD>
++                  <TD>{s.first_date ? `${fmtDate(s.first_date)} – ${fmtDate(s.last_date)}` : <span className="text-muted-foreground">{t("common.noData")}</span>}</TD>
++                  <TD><Badge variant={s.is_active ? "success" : "muted"}>{s.is_active ? t("stations.statusActive") : t("stations.statusOff")}</Badge></TD>
+                   <TD className="text-right">{canWrite && <div className="flex justify-end gap-1">
+-                    <Button variant="ghost" size="icon" onClick={() => open(s)} aria-label="Изменить"><Pencil className="h-4 w-4" /></Button>
+-                    <Button variant="ghost" size="sm" onClick={() => toggle(s)}>{s.is_active ? "Отключить" : "Включить"}</Button>
+-                    {isAdmin && <Button variant="ghost" size="icon" onClick={() => remove(s)} aria-label="Удалить"><Trash2 className="h-4 w-4 text-destructive" /></Button>}
++                    <Button variant="ghost" size="icon" onClick={() => open(s)} aria-label={t("common.edit")}><Pencil className="h-4 w-4" /></Button>
++                    <Button variant="ghost" size="sm" onClick={() => toggle(s)}>{s.is_active ? t("common.disable") : t("common.enable")}</Button>
++                    {isAdmin && <Button variant="ghost" size="icon" onClick={() => remove(s)} aria-label={t("common.delete")}><Trash2 className="h-4 w-4 text-destructive" /></Button>}
+                   </div>}</TD>
+                 </TR>))}</TBody>
+             </Table>
+@@ -142,36 +138,35 @@ export default function Stations() {
+       )}
+ 
+       <Dialog open={bulk} onOpenChange={setBulk}>
+-        <DialogContent title="Добавить станции списком" description="Коды через запятую, пробел или с новой строки. Уже существующие пропускаются.">
++        <DialogContent title={t("stations.bulkTitle")} description={t("stations.bulkDesc")}>
+           <ErrorBox message={bulkErr} />
+           {!bulkRes ? (
+             <div className="space-y-3">
+               <textarea className="h-32 w-full rounded-md border border-input p-2 font-mono text-sm uppercase focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+-                placeholder="SNGR, YANG, TSHT…" value={bulkText} onChange={(e) => setBulkText(e.target.value)} />
+-              <div><Label>Добавить в группу</Label><GroupSelect value={bulkGroup} onChange={setBulkGroup} /></div>
+-              <div className="text-xs text-muted-foreground">Код — латинские буквы и цифры, начинается с буквы, 2–8 символов. Названия можно задать потом в таблице.</div>
+-              <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setBulk(false)}>Отмена</Button><Button onClick={addBulk} disabled={!bulkText.trim()}>Добавить</Button></div>
++                placeholder={t("stations.bulkPh")} value={bulkText} onChange={(e) => setBulkText(e.target.value)} />
++              <div><Label>{t("stations.bulkGroup")}</Label><GroupSelect value={bulkGroup} onChange={setBulkGroup} /></div>
++              <div className="text-xs text-muted-foreground">{t("stations.bulkRules")}</div>
++              <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setBulk(false)}>{t("common.cancel")}</Button><Button onClick={addBulk} disabled={!bulkText.trim()}>{t("stations.bulkAdd")}</Button></div>
+             </div>
+           ) : (
+             <div className="space-y-3 text-sm">
+-              <InfoBox>Добавлено станций: <b>{bulkRes.created.length}</b>{bulkRes.created.length > 0 && ` — ${bulkRes.created.join(", ")}`}</InfoBox>
+-              {bulkRes.skipped.length > 0 && <div>Уже были в справочнике ({bulkRes.skipped.length}): {bulkRes.skipped.map((x) => x.code === x.station ? x.code : `${x.code} (алиас ${x.station})`).join(", ")}</div>}
+-              {bulkRes.invalid.length > 0 && <div className="text-red-700">Некорректные коды, не добавлены: {bulkRes.invalid.join(", ")}</div>}
+-              <div className="flex justify-end"><Button onClick={() => setBulk(false)}>Готово</Button></div>
++              <InfoBox>{t("stations.bulkAdded")}<b>{bulkRes.created.length}</b>{bulkRes.created.length > 0 && ` — ${bulkRes.created.join(", ")}`}</InfoBox>
++              {bulkRes.skipped.length > 0 && <div>{t("stations.bulkSkipped", { count: bulkRes.skipped.length, list: bulkRes.skipped.map((x) => x.code === x.station ? x.code : `${x.code} → ${x.station}`).join(", ") })}</div>}
++              {bulkRes.invalid.length > 0 && <div className="text-red-700">{t("stations.bulkInvalid", { list: bulkRes.invalid.join(", ") })}</div>}
++              <div className="flex justify-end"><Button onClick={() => setBulk(false)}>{t("common.done")}</Button></div>
+             </div>
+           )}
+         </DialogContent>
+       </Dialog>
+ 
+       <Dialog open={!!dlg} onOpenChange={(o) => !o && setDlg(null)}>
+-        <DialogContent title={dlg?.id ? `Станция ${dlg.code}` : "Новая станция"}>
++        <DialogContent title={dlg?.id ? t("stations.editTitle", { code: dlg.code ?? "" }) : t("stations.newTitle")}>
+           <ErrorBox message={err} />
+           <div className="space-y-3">
+-            <div><Label>Код (как в бюллетене)</Label><Input value={form.code} disabled={!!dlg?.id} onChange={(e) => setForm({ ...form, code: e.target.value })} /></div>
+-            <div><Label>Название</Label><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
+-            <div><Label>Группа</Label><GroupSelect value={form.group} onChange={(v) => setForm({ ...form, group: v })} /></div>
+-            <div><Label>Алиасы кода в данных (через запятую, напр. PSK)</Label><Input value={form.aliases} onChange={(e) => setForm({ ...form, aliases: e.target.value })} /></div>
+-            <div className="flex justify-end gap-2 pt-2"><Button variant="outline" onClick={() => setDlg(null)}>Отмена</Button><Button onClick={save}>Сохранить</Button></div>
++            <div><Label>{t("stations.fCode")}</Label><Input value={form.code} disabled={!!dlg?.id} onChange={(e) => setForm({ ...form, code: e.target.value })} /></div>
++            <div><Label>{t("stations.fName")}</Label><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
++            <div><Label>{t("stations.fGroup")}</Label><GroupSelect value={form.group} onChange={(v) => setForm({ ...form, group: v })} /></div>
++            <div className="flex justify-end gap-2 pt-2"><Button variant="outline" onClick={() => setDlg(null)}>{t("common.cancel")}</Button><Button onClick={save}>{t("common.save")}</Button></div>
+           </div>
+         </DialogContent>
+       </Dialog>
+diff --git a/seismo/frontend/src/pages/Users.tsx b/seismo/frontend/src/pages/Users.tsx
+index 1dfa794..0cdf078 100644
+--- a/seismo/frontend/src/pages/Users.tsx
++++ b/seismo/frontend/src/pages/Users.tsx
+@@ -6,14 +6,17 @@ import { Button } from "@/components/ui/button";
+ import { Dialog, DialogContent } from "@/components/ui/dialog";
+ import { Input, Label, Select } from "@/components/ui/input";
+ import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
++import { useT } from "@/i18n/core";
+ import { api, type Role, type User } from "@/lib/api";
+ import { useAuth } from "@/lib/auth";
+ import { fmtDateTime } from "@/lib/format";
+ import { useAsync } from "@/lib/useAsync";
+ 
+-const ROLES: Record<Role, string> = { admin: "Администратор", operator: "Оператор (импорт, правка)", viewer: "Наблюдатель (только чтение)" };
++const ROLE_KEYS = { admin: "role.admin", operator: "role.operatorLong", viewer: "role.viewerLong" } as const;
++const ROLES = Object.keys(ROLE_KEYS) as Role[];
+ 
+ export default function UsersPage() {
++  const { t } = useT();
+   const { user: me } = useAuth();
+   const { data, error, reload } = useAsync(() => api.get<User[]>("/users"), []);
+   const [dlg, setDlg] = useState(false); const [err, setErr] = useState<string | null>(null);
+@@ -26,30 +29,30 @@ export default function UsersPage() {
+   const act = async (fn: () => Promise<unknown>) => { try { await fn(); reload(); } catch (e) { alert((e as Error).message); } };
+   return (
+     <>
+-      <PageHeader title="Пользователи" subtitle="Создание, роли и удаление учётных записей" actions={<Button onClick={() => { setErr(null); setDlg(true); }}><Plus className="h-4 w-4" /> Создать пользователя</Button>} />
++      <PageHeader title={t("users.title")} subtitle={t("users.subtitle")} actions={<Button onClick={() => { setErr(null); setDlg(true); }}><Plus className="h-4 w-4" /> {t("users.create")}</Button>} />
+       <ErrorBox message={error} />
+       {!data ? <Spinner /> : (
+-        <Table><THead><TR><TH>Логин</TH><TH>Имя</TH><TH>Роль</TH><TH>Статус</TH><TH>Последний вход</TH><TH /></TR></THead>
++        <Table><THead><TR><TH>{t("users.colLogin")}</TH><TH>{t("users.colName")}</TH><TH>{t("users.colRole")}</TH><TH>{t("users.colStatus")}</TH><TH>{t("users.colLastLogin")}</TH><TH /></TR></THead>
+           <TBody>{data.map((u) => (
+             <TR key={u.id}><TD className="font-medium">{u.username}</TD><TD>{u.full_name || "—"}</TD>
+-              <TD><Select className="h-8 w-56" value={u.role} disabled={u.id === me?.id} onChange={(e) => act(() => api.patch(`/users/${u.id}`, { role: e.target.value }))}>{(Object.keys(ROLES) as Role[]).map((r) => <option key={r} value={r}>{ROLES[r]}</option>)}</Select></TD>
+-              <TD><Badge variant={u.is_active ? "success" : "muted"}>{u.is_active ? "Активен" : "Отключён"}</Badge></TD>
++              <TD><Select className="h-8 w-56" value={u.role} disabled={u.id === me?.id} onChange={(e) => act(() => api.patch(`/users/${u.id}`, { role: e.target.value }))}>{ROLES.map((r) => <option key={r} value={r}>{t(ROLE_KEYS[r])}</option>)}</Select></TD>
++              <TD><Badge variant={u.is_active ? "success" : "muted"}>{u.is_active ? t("users.active") : t("users.disabled")}</Badge></TD>
+               <TD>{fmtDateTime(u.last_login_at)}</TD>
+               <TD className="text-right"><div className="flex justify-end gap-1">
+-                <Button variant="ghost" size="icon" title="Сбросить пароль" onClick={() => { const p = prompt(`Новый пароль для ${u.username} (мин. 8 символов):`); if (p) act(() => api.patch(`/users/${u.id}`, { password: p })); }}><KeyRound className="h-4 w-4" /></Button>
+-                {u.id !== me?.id && <Button variant="ghost" size="sm" onClick={() => act(() => api.patch(`/users/${u.id}`, { is_active: !u.is_active }))}>{u.is_active ? "Отключить" : "Включить"}</Button>}
+-                {u.id !== me?.id && <Button variant="ghost" size="icon" title="Удалить" onClick={() => confirm(`Удалить пользователя ${u.username}?`) && act(() => api.del(`/users/${u.id}`))}><Trash2 className="h-4 w-4 text-destructive" /></Button>}
++                <Button variant="ghost" size="icon" title={t("users.resetPassword")} onClick={() => { const p = prompt(t("users.promptPassword", { name: u.username })); if (p) act(() => api.patch(`/users/${u.id}`, { password: p })); }}><KeyRound className="h-4 w-4" /></Button>
++                {u.id !== me?.id && <Button variant="ghost" size="sm" onClick={() => act(() => api.patch(`/users/${u.id}`, { is_active: !u.is_active }))}>{u.is_active ? t("common.disable") : t("common.enable")}</Button>}
++                {u.id !== me?.id && <Button variant="ghost" size="icon" title={t("common.delete")} onClick={() => confirm(t("users.confirmDelete", { name: u.username })) && act(() => api.del(`/users/${u.id}`))}><Trash2 className="h-4 w-4 text-destructive" /></Button>}
+               </div></TD></TR>))}</TBody></Table>
+       )}
+       <Dialog open={dlg} onOpenChange={setDlg}>
+-        <DialogContent title="Новый пользователь">
++        <DialogContent title={t("users.newTitle")}>
+           <ErrorBox message={err} />
+           <div className="space-y-3">
+-            <div><Label>Логин (латиница, цифры, . _ -)</Label><Input value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} /></div>
+-            <div><Label>Имя</Label><Input value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} /></div>
+-            <div><Label>Пароль (не менее 8 символов)</Label><Input type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></div>
+-            <div><Label>Роль</Label><Select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value as Role })}>{(Object.keys(ROLES) as Role[]).map((r) => <option key={r} value={r}>{ROLES[r]}</option>)}</Select></div>
+-            <div className="flex justify-end gap-2 pt-2"><Button variant="outline" onClick={() => setDlg(false)}>Отмена</Button><Button onClick={create}>Создать</Button></div>
++            <div><Label>{t("users.fLogin")}</Label><Input value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} /></div>
++            <div><Label>{t("users.fName")}</Label><Input value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} /></div>
++            <div><Label>{t("users.fPassword")}</Label><Input type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></div>
++            <div><Label>{t("users.fRole")}</Label><Select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value as Role })}>{ROLES.map((r) => <option key={r} value={r}>{t(ROLE_KEYS[r])}</option>)}</Select></div>
++            <div className="flex justify-end gap-2 pt-2"><Button variant="outline" onClick={() => setDlg(false)}>{t("common.cancel")}</Button><Button onClick={create}>{t("common.create")}</Button></div>
+           </div>
+         </DialogContent>
+       </Dialog>

@@ -5,8 +5,9 @@ import { EventsTable } from "@/components/EventsTable";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input, Label } from "@/components/ui/input";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
+import { useT } from "@/i18n/core";
 import { api, type SeismicEvent } from "@/lib/api";
-import { fmtDate, fmtDateTime } from "@/lib/format";
+import { fmtDate, fmtDateTime, fmtInt } from "@/lib/format";
 import { useAsync } from "@/lib/useAsync";
 
 interface Dash {
@@ -24,52 +25,53 @@ const ChartCard = ({ title, children }: { title: string; children: React.ReactNo
 );
 
 export default function Dashboard() {
+  const { t: tt } = useT();
   const [from, setFrom] = useState(""); const [to, setTo] = useState(""); const [excl, setExcl] = useState(true);
   const { data: d, error, loading } = useAsync(() => api.get<Dash>("/dashboard", { date_from: from, date_to: to, exclude_flagged: excl }), [from, to, excl]);
   if (!d) return <>{error ? <ErrorBox message={error} /> : <Spinner />}</>;
   const t = d.totals;
   return (
     <>
-      <PageHeader title="Dashboard" subtitle={t.first_date ? `Данные в базе: ${fmtDate(t.first_date)} – ${fmtDate(t.last_date)}` : "База пуста — загрузите бюллетени в разделе «Импорт данных»"} actions={loading ? <Spinner /> : null} />
+      <PageHeader title={tt("dash.title")} subtitle={t.first_date ? tt("dash.dataRange", { from: fmtDate(t.first_date), to: fmtDate(t.last_date) }) : tt("dash.empty")} actions={loading ? <Spinner /> : null} />
       <ErrorBox message={error} />
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-        <StatCard label="Всего событий" value={t.events.toLocaleString("ru-RU")} />
-        <StatCard label="Станций с данными" value={`${t.stations_with_data} / ${t.stations_total}`} />
-        <StatCard label="За текущий месяц" value={t.events_month} hint={`на ${fmtDate(t.today)}`} />
-        <StatCard label="За текущий год" value={t.events_year.toLocaleString("ru-RU")} />
-        <StatCard label="За выбранный период" value={t.events_in_period.toLocaleString("ru-RU")} />
-        <StatCard label="Требуют проверки" value={t.flagged} tone={t.flagged ? "warn" : undefined} />
+        <StatCard label={tt("dash.statTotal")} value={fmtInt(t.events)} />
+        <StatCard label={tt("dash.statStations")} value={`${t.stations_with_data} / ${t.stations_total}`} />
+        <StatCard label={tt("dash.statMonth")} value={t.events_month} hint={tt("dash.statMonthHint", { date: fmtDate(t.today) })} />
+        <StatCard label={tt("dash.statYear")} value={fmtInt(t.events_year)} />
+        <StatCard label={tt("dash.statPeriod")} value={fmtInt(t.events_in_period)} />
+        <StatCard label={tt("dash.statFlagged")} value={t.flagged} tone={t.flagged ? "warn" : undefined} />
       </div>
-      {t.events > 0 && t.events_month === 0 && <div className="mt-3"><InfoBox>В текущем месяце событий нет. Последние данные в базе — за {fmtDate(t.last_date)}.</InfoBox></div>}
+      {t.events > 0 && t.events_month === 0 && <div className="mt-3"><InfoBox>{tt("dash.noMonth", { date: fmtDate(t.last_date) })}</InfoBox></div>}
 
       <Card className="mt-4 p-4">
         <div className="flex flex-wrap items-end gap-3">
-          <div><Label>Период с</Label><Input type="date" value={from || d.period.date_from || ""} onChange={(e) => setFrom(e.target.value)} /></div>
-          <div><Label>по</Label><Input type="date" value={to || d.period.date_to || ""} onChange={(e) => setTo(e.target.value)} /></div>
-          <label className="flex items-center gap-2 pb-2 text-sm"><input type="checkbox" checked={excl} onChange={(e) => setExcl(e.target.checked)} /> Не учитывать помеченные записи в графике магнитуд</label>
+          <div><Label>{tt("dash.periodFrom")}</Label><Input type="date" value={from || d.period.date_from || ""} onChange={(e) => setFrom(e.target.value)} /></div>
+          <div><Label>{tt("dash.periodTo")}</Label><Input type="date" value={to || d.period.date_to || ""} onChange={(e) => setTo(e.target.value)} /></div>
+          <label className="flex items-center gap-2 pb-2 text-sm"><input type="checkbox" checked={excl} onChange={(e) => setExcl(e.target.checked)} /> {tt("dash.exclude")}</label>
         </div>
       </Card>
 
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
-        <ChartCard title="События по месяцам (вся база)">
-          <ResponsiveContainer><BarChart data={d.by_month}><CartesianGrid strokeDasharray="3 3" vertical={false} /><XAxis dataKey="month" fontSize={12} /><YAxis fontSize={12} /><Tooltip /><Bar dataKey="count" name="Событий" fill={BLUE} radius={[4, 4, 0, 0]} /></BarChart></ResponsiveContainer>
+        <ChartCard title={tt("dash.chartByMonth")}>
+          <ResponsiveContainer><BarChart data={d.by_month}><CartesianGrid strokeDasharray="3 3" vertical={false} /><XAxis dataKey="month" fontSize={12} /><YAxis fontSize={12} /><Tooltip /><Bar dataKey="count" name={tt("dash.seriesEvents")} fill={BLUE} radius={[4, 4, 0, 0]} /></BarChart></ResponsiveContainer>
         </ChartCard>
-        <ChartCard title="Распределение по станциям (выбранный период)">
-          <ResponsiveContainer><BarChart data={d.by_station} layout="vertical"><CartesianGrid strokeDasharray="3 3" horizontal={false} /><XAxis type="number" fontSize={12} /><YAxis type="category" dataKey="station" fontSize={12} width={50} /><Tooltip /><Bar dataKey="count" name="Событий" fill={SKY} radius={[0, 4, 4, 0]} /></BarChart></ResponsiveContainer>
+        <ChartCard title={tt("dash.chartByStation")}>
+          <ResponsiveContainer><BarChart data={d.by_station} layout="vertical"><CartesianGrid strokeDasharray="3 3" horizontal={false} /><XAxis type="number" fontSize={12} /><YAxis type="category" dataKey="station" fontSize={12} width={50} /><Tooltip /><Bar dataKey="count" name={tt("dash.seriesEvents")} fill={SKY} radius={[0, 4, 4, 0]} /></BarChart></ResponsiveContainer>
         </ChartCard>
-        <ChartCard title={`Динамика магнитуд Mb и ML (среднее за день${d.exclude_flagged ? ", без помеченных" : ""})`}>
-          <ResponsiveContainer><LineChart data={d.magnitude.map((m) => ({ ...m, date: fmtDate(m.date).slice(0, 5) }))}><CartesianGrid strokeDasharray="3 3" vertical={false} /><XAxis dataKey="date" fontSize={12} /><YAxis fontSize={12} /><Tooltip /><Legend /><Line type="monotone" dataKey="mb_avg" name="Mb (ср.)" stroke={BLUE} dot={false} strokeWidth={2} /><Line type="monotone" dataKey="ml_avg" name="ML (ср.)" stroke={AMBER} dot={false} strokeWidth={2} /></LineChart></ResponsiveContainer>
+        <ChartCard title={d.exclude_flagged ? tt("dash.chartMagnitudeExcl") : tt("dash.chartMagnitude")}>
+          <ResponsiveContainer><LineChart data={d.magnitude.map((m) => ({ ...m, date: fmtDate(m.date).slice(0, 5) }))}><CartesianGrid strokeDasharray="3 3" vertical={false} /><XAxis dataKey="date" fontSize={12} /><YAxis fontSize={12} /><Tooltip /><Legend /><Line type="monotone" dataKey="mb_avg" name={tt("dash.seriesMb")} stroke={BLUE} dot={false} strokeWidth={2} /><Line type="monotone" dataKey="ml_avg" name={tt("dash.seriesMl")} stroke={AMBER} dot={false} strokeWidth={2} /></LineChart></ResponsiveContainer>
         </ChartCard>
-        <ChartCard title="События по дням (выбранный период)">
-          <ResponsiveContainer><BarChart data={d.daily.map((x) => ({ ...x, date: fmtDate(x.date).slice(0, 5) }))}><CartesianGrid strokeDasharray="3 3" vertical={false} /><XAxis dataKey="date" fontSize={12} /><YAxis fontSize={12} /><Tooltip /><Bar dataKey="count" name="Событий" fill={BLUE} radius={[3, 3, 0, 0]} /></BarChart></ResponsiveContainer>
+        <ChartCard title={tt("dash.chartDaily")}>
+          <ResponsiveContainer><BarChart data={d.daily.map((x) => ({ ...x, date: fmtDate(x.date).slice(0, 5) }))}><CartesianGrid strokeDasharray="3 3" vertical={false} /><XAxis dataKey="date" fontSize={12} /><YAxis fontSize={12} /><Tooltip /><Bar dataKey="count" name={tt("dash.seriesEvents")} fill={BLUE} radius={[3, 3, 0, 0]} /></BarChart></ResponsiveContainer>
         </ChartCard>
       </div>
 
-      <h2 className="mb-2 mt-6 text-sm font-semibold">Последние импортированные файлы</h2>
-      <Table><THead><TR><TH>Файл</TH><TH>Станция</TH><TH>Импортировано</TH><TH>Дубликатов</TH><TH>Помечено</TH><TH>Когда</TH></TR></THead>
+      <h2 className="mb-2 mt-6 text-sm font-semibold">{tt("dash.recentImports")}</h2>
+      <Table><THead><TR><TH>{tt("dash.colFile")}</TH><TH>{tt("dash.colStation")}</TH><TH>{tt("dash.colImported")}</TH><TH>{tt("dash.colDups")}</TH><TH>{tt("dash.colFlagged")}</TH><TH>{tt("dash.colWhen")}</TH></TR></THead>
         <TBody>{d.recent_imports.map((f, i) => <TR key={i}><TD>{f.file}</TD><TD>{f.station}</TD><TD>{f.rows_imported}</TD><TD>{f.rows_duplicate}</TD><TD>{f.rows_flagged}</TD><TD>{fmtDateTime(f.imported_at)}</TD></TR>)}
-          {!d.recent_imports.length && <TR><TD colSpan={6} className="text-muted-foreground">Импортов ещё не было</TD></TR>}</TBody></Table>
-      <h2 className="mb-2 mt-6 text-sm font-semibold">Последние зарегистрированные события</h2>
+          {!d.recent_imports.length && <TR><TD colSpan={6} className="text-muted-foreground">{tt("dash.noImports")}</TD></TR>}</TBody></Table>
+      <h2 className="mb-2 mt-6 text-sm font-semibold">{tt("dash.recentEvents")}</h2>
       <EventsTable events={d.recent_events} />
     </>
   );

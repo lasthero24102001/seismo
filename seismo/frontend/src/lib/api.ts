@@ -1,3 +1,5 @@
+import { tr } from "@/i18n/core";
+
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
     super(message);
@@ -27,11 +29,11 @@ async function request<T>(method: string, path: string, opts: { params?: Params;
   try {
     res = await fetch(`/api${path}${qs(opts.params)}`, init);
   } catch {
-    throw new ApiError(0, "Нет связи с сервером");
+    throw new ApiError(0, tr("api.noConnection"));
   }
   if (res.status === 401 && !path.startsWith("/auth/login")) window.dispatchEvent(new Event("unauthorized"));
   if (!res.ok) {
-    let msg = `Ошибка ${res.status}`;
+    let msg = tr("api.error", { status: res.status });
     try {
       const j = await res.json();
       if (typeof j.detail === "string") msg = j.detail;
@@ -52,7 +54,7 @@ export const api = {
   async download(path: string, params: Params | undefined, fallbackName: string) {
     const res = await fetch(`/api${path}${qs(params)}`, { credentials: "include" });
     if (!res.ok) {
-      let msg = `Ошибка ${res.status}`;
+      let msg = tr("api.error", { status: res.status });
       try { msg = (await res.json()).detail ?? msg; } catch { /* */ }
       throw new ApiError(res.status, msg);
     }

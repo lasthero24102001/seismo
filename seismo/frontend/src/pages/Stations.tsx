@@ -7,18 +7,14 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Input, Label, Select } from "@/components/ui/input";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
+import { tn, useT } from "@/i18n/core";
 import { api, type Station } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { fmtDate } from "@/lib/format";
+import { fmtDate, fmtInt } from "@/lib/format";
 import { useAsync } from "@/lib/useAsync";
 
 interface GroupInfo { code: string; name: string | null; stations_count: number; events_count: number }
 interface GroupsResp { groups: GroupInfo[]; total: { stations_count: number; events_count: number } }
-
-const plural = (n: number, one: string, few: string, many: string) => {
-  const m10 = n % 10, m100 = n % 100;
-  return m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20) ? few : many;
-};
 
 function GroupCard({ active, onClick, icon: Icon, title, caption, stations, events }: {
   active: boolean; onClick: () => void; icon: LucideIcon; title: string; caption?: string | null; stations: number; events: number;
@@ -32,7 +28,7 @@ function GroupCard({ active, onClick, icon: Icon, title, caption, stations, even
         <div className="truncate text-lg font-semibold tracking-tight">{title}</div>
         {caption && <div className={`truncate text-xs ${active ? "text-white/80" : "text-muted-foreground"}`}>{caption}</div>}
         <div className={`mt-0.5 text-sm ${active ? "text-white/90" : "text-muted-foreground"}`}>
-          {stations} {plural(stations, "станция", "станции", "станций")} · {events.toLocaleString("ru-RU")} {plural(events, "запись", "записи", "записей")}
+          {stations} {tn("plural.station", stations)} · {fmtInt(events)} {tn("plural.record", events)}
         </div>
       </div>
     </button>
@@ -40,6 +36,7 @@ function GroupCard({ active, onClick, icon: Icon, title, caption, stations, even
 }
 
 export default function Stations() {
+  const { t } = useT();
   const { canWrite, isAdmin } = useAuth();
   const [params, setParams] = useSearchParams();
   const group = params.get("group") ?? "";                       // "" — «Все станции»
@@ -51,7 +48,7 @@ export default function Stations() {
 
   const [dlg, setDlg] = useState<Partial<Station> | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [form, setForm] = useState({ code: "", name: "", aliases: "", group: "" });
+  const [form, setForm] = useState({ code: "", name: "", group: "" });
   const [bulk, setBulk] = useState(false); const [bulkText, setBulkText] = useState(""); const [bulkGroup, setBulkGroup] = useState("");
   const [bulkRes, setBulkRes] = useState<{ created: string[]; skipped: { code: string; station: string }[]; invalid: string[] } | null>(null);
   const [bulkErr, setBulkErr] = useState<string | null>(null);
@@ -65,35 +62,35 @@ export default function Stations() {
   }
   const open = (s?: Station) => {
     setErr(null); setDlg(s ?? {});
-    setForm({ code: s?.code ?? "", name: s?.name ?? "", aliases: (s?.aliases ?? []).join(", "), group: s ? (s.group_code ?? "") : group });
+    setForm({ code: s?.code ?? "", name: s?.name ?? "", group: s ? (s.group_code ?? "") : group });
   };
   async function save() {
     setErr(null);
-    const aliases = form.aliases.split(",").map((a) => a.trim()).filter(Boolean);
     try {
-      if (dlg?.id) await api.patch(`/stations/${dlg.id}`, { name: form.name, aliases, group_code: form.group || null });
-      else await api.post("/stations", { code: form.code, name: form.name || null, aliases, group_code: form.group || null });
+      // алиасы в интерфейсе не показываются и не меняются: при правке поле не отправляется, и сервер оставляет прежние
+      if (dlg?.id) await api.patch(`/stations/${dlg.id}`, { name: form.name, group_code: form.group || null });
+      else await api.post("/stations", { code: form.code, name: form.name || null, group_code: form.group || null });
       setDlg(null); reloadAll();
     } catch (e) { setErr((e as Error).message); }
   }
   async function toggle(s: Station) { await api.patch(`/stations/${s.id}`, { is_active: !s.is_active }).catch((e) => setErr(e.message)); reloadAll(); }
   async function remove(s: Station) {
-    if (!confirm(`Удалить станцию ${s.code}?`)) return;
+    if (!confirm(t("stations.confirmDelete", { code: s.code }))) return;
     try { await api.del(`/stations/${s.id}`); reloadAll(); } catch (e) { alert((e as Error).message); }
   }
   const GroupSelect = ({ value, onChange }: { value: string; onChange: (v: string) => void }) => (
     <Select value={value} onChange={(e) => onChange(e.target.value)}>
-      <option value="">— без группы —</option>
+      <option value="">{t("stations.noGroup")}</option>
       {list.map((g) => <option key={g.code} value={g.code}>{g.code}</option>)}
     </Select>
   );
 
   return (
     <>
-      <PageHeader title="Сейсмостанции" subtitle="Выберите группу, чтобы увидеть только её станции, или «Все станции». Новые станции создаются и автоматически при импорте"
+      <PageHeader title={t("stations.title")} subtitle={t("stations.subtitle")}
         actions={canWrite && <>
-          <Button variant="outline" onClick={() => { setBulk(true); setBulkText(""); setBulkRes(null); setBulkErr(null); setBulkGroup(group); }}><ListPlus className="h-4 w-4" /> Добавить списком</Button>
-          <Button onClick={() => open()}><Plus className="h-4 w-4" /> Добавить станцию</Button></>} />
+          <Button variant="outline" onClick={() => { setBulk(true); setBulkText(""); setBulkRes(null); setBulkErr(null); setBulkGroup(group); }}><ListPlus className="h-4 w-4" /> {t("stations.addBulk")}</Button>
+          <Button onClick={() => open()}><Plus className="h-4 w-4" /> {t("stations.add")}</Button></>} />
 
       {/* сверху: AGMK, NGMK и «Все станции» */}
       <div className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -101,39 +98,38 @@ export default function Stations() {
           <GroupCard key={g.code} active={group === g.code} onClick={() => select(g.code)} icon={Building2}
             title={g.code} caption={g.name} stations={g.stations_count} events={g.events_count} />
         ))}
-        <GroupCard active={group === ""} onClick={() => select("")} icon={LayoutGrid} title="Все станции"
+        <GroupCard active={group === ""} onClick={() => select("")} icon={LayoutGrid} title={t("stations.all")}
           stations={groups.data?.total.stations_count ?? 0} events={groups.data?.total.events_count ?? 0} />
       </div>
 
       <ErrorBox message={error || (dlg ? null : err)} />
-      {group && error && <Button variant="outline" size="sm" className="mb-4" onClick={() => select("")}>Показать все станции</Button>}
+      {group && error && <Button variant="outline" size="sm" className="mb-4" onClick={() => select("")}>{t("stations.showAll")}</Button>}
       {!data ? (error ? null : <Spinner />) : (
         <>
           <div className="mb-2 flex items-baseline gap-2">
-            <h2 className="text-sm font-semibold">{group ? `Станции группы ${group}` : "Все станции"}</h2>
+            <h2 className="text-sm font-semibold">{group ? t("stations.groupTitle", { group }) : t("stations.all")}</h2>
             <span className="text-sm text-muted-foreground">{data.length}</span>
           </div>
           {data.length === 0 ? (
             <div className="rounded-lg border bg-white p-10 text-center text-sm text-muted-foreground">
-              В группе {current?.code ?? group} пока нет станций.{canWrite && " Добавьте их кнопкой «Добавить станцию» или назначьте группу существующим станциям (карандаш в строке)."}
+              {t("stations.emptyGroup", { group: current?.code ?? group })}{canWrite && t("stations.emptyGroupHint")}
             </div>
           ) : (
             <Table>
-              <THead><TR><TH>Код</TH>{!group && <TH>Группа</TH>}<TH>Название</TH><TH>Алиасы в данных</TH><TH>Записей</TH><TH>Помечено</TH><TH>Период данных</TH><TH>Статус</TH><TH /></TR></THead>
+              <THead><TR><TH>{t("stations.colCode")}</TH>{!group && <TH>{t("stations.colGroup")}</TH>}<TH>{t("stations.colName")}</TH><TH>{t("stations.colRecords")}</TH><TH>{t("stations.colFlagged")}</TH><TH>{t("stations.colPeriod")}</TH><TH>{t("stations.colStatus")}</TH><TH /></TR></THead>
               <TBody>{data.map((s) => (
                 <TR key={s.id}>
                   <TD className="font-semibold">{s.code}</TD>
                   {!group && <TD>{s.group_code ? <Badge>{s.group_code}</Badge> : <span className="text-muted-foreground">—</span>}</TD>}
-                  <TD>{s.name || <span className="text-muted-foreground">не задано</span>}</TD>
-                  <TD>{s.aliases.join(", ") || "—"}</TD>
-                  <TD>{s.events_count.toLocaleString("ru-RU")}</TD>
+                  <TD>{s.name || <span className="text-muted-foreground">{t("common.notSet")}</span>}</TD>
+                  <TD>{fmtInt(s.events_count)}</TD>
                   <TD>{s.flagged_count ? <Badge variant="warn">{s.flagged_count}</Badge> : 0}</TD>
-                  <TD>{s.first_date ? `${fmtDate(s.first_date)} – ${fmtDate(s.last_date)}` : <span className="text-muted-foreground">нет данных</span>}</TD>
-                  <TD><Badge variant={s.is_active ? "success" : "muted"}>{s.is_active ? "Активна" : "Отключена"}</Badge></TD>
+                  <TD>{s.first_date ? `${fmtDate(s.first_date)} – ${fmtDate(s.last_date)}` : <span className="text-muted-foreground">{t("common.noData")}</span>}</TD>
+                  <TD><Badge variant={s.is_active ? "success" : "muted"}>{s.is_active ? t("stations.statusActive") : t("stations.statusOff")}</Badge></TD>
                   <TD className="text-right">{canWrite && <div className="flex justify-end gap-1">
-                    <Button variant="ghost" size="icon" onClick={() => open(s)} aria-label="Изменить"><Pencil className="h-4 w-4" /></Button>
-                    <Button variant="ghost" size="sm" onClick={() => toggle(s)}>{s.is_active ? "Отключить" : "Включить"}</Button>
-                    {isAdmin && <Button variant="ghost" size="icon" onClick={() => remove(s)} aria-label="Удалить"><Trash2 className="h-4 w-4 text-destructive" /></Button>}
+                    <Button variant="ghost" size="icon" onClick={() => open(s)} aria-label={t("common.edit")}><Pencil className="h-4 w-4" /></Button>
+                    <Button variant="ghost" size="sm" onClick={() => toggle(s)}>{s.is_active ? t("common.disable") : t("common.enable")}</Button>
+                    {isAdmin && <Button variant="ghost" size="icon" onClick={() => remove(s)} aria-label={t("common.delete")}><Trash2 className="h-4 w-4 text-destructive" /></Button>}
                   </div>}</TD>
                 </TR>))}</TBody>
             </Table>
@@ -142,36 +138,35 @@ export default function Stations() {
       )}
 
       <Dialog open={bulk} onOpenChange={setBulk}>
-        <DialogContent title="Добавить станции списком" description="Коды через запятую, пробел или с новой строки. Уже существующие пропускаются.">
+        <DialogContent title={t("stations.bulkTitle")} description={t("stations.bulkDesc")}>
           <ErrorBox message={bulkErr} />
           {!bulkRes ? (
             <div className="space-y-3">
               <textarea className="h-32 w-full rounded-md border border-input p-2 font-mono text-sm uppercase focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                placeholder="SNGR, YANG, TSHT…" value={bulkText} onChange={(e) => setBulkText(e.target.value)} />
-              <div><Label>Добавить в группу</Label><GroupSelect value={bulkGroup} onChange={setBulkGroup} /></div>
-              <div className="text-xs text-muted-foreground">Код — латинские буквы и цифры, начинается с буквы, 2–8 символов. Названия можно задать потом в таблице.</div>
-              <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setBulk(false)}>Отмена</Button><Button onClick={addBulk} disabled={!bulkText.trim()}>Добавить</Button></div>
+                placeholder={t("stations.bulkPh")} value={bulkText} onChange={(e) => setBulkText(e.target.value)} />
+              <div><Label>{t("stations.bulkGroup")}</Label><GroupSelect value={bulkGroup} onChange={setBulkGroup} /></div>
+              <div className="text-xs text-muted-foreground">{t("stations.bulkRules")}</div>
+              <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setBulk(false)}>{t("common.cancel")}</Button><Button onClick={addBulk} disabled={!bulkText.trim()}>{t("stations.bulkAdd")}</Button></div>
             </div>
           ) : (
             <div className="space-y-3 text-sm">
-              <InfoBox>Добавлено станций: <b>{bulkRes.created.length}</b>{bulkRes.created.length > 0 && ` — ${bulkRes.created.join(", ")}`}</InfoBox>
-              {bulkRes.skipped.length > 0 && <div>Уже были в справочнике ({bulkRes.skipped.length}): {bulkRes.skipped.map((x) => x.code === x.station ? x.code : `${x.code} (алиас ${x.station})`).join(", ")}</div>}
-              {bulkRes.invalid.length > 0 && <div className="text-red-700">Некорректные коды, не добавлены: {bulkRes.invalid.join(", ")}</div>}
-              <div className="flex justify-end"><Button onClick={() => setBulk(false)}>Готово</Button></div>
+              <InfoBox>{t("stations.bulkAdded")}<b>{bulkRes.created.length}</b>{bulkRes.created.length > 0 && ` — ${bulkRes.created.join(", ")}`}</InfoBox>
+              {bulkRes.skipped.length > 0 && <div>{t("stations.bulkSkipped", { count: bulkRes.skipped.length, list: bulkRes.skipped.map((x) => x.code === x.station ? x.code : `${x.code} → ${x.station}`).join(", ") })}</div>}
+              {bulkRes.invalid.length > 0 && <div className="text-red-700">{t("stations.bulkInvalid", { list: bulkRes.invalid.join(", ") })}</div>}
+              <div className="flex justify-end"><Button onClick={() => setBulk(false)}>{t("common.done")}</Button></div>
             </div>
           )}
         </DialogContent>
       </Dialog>
 
       <Dialog open={!!dlg} onOpenChange={(o) => !o && setDlg(null)}>
-        <DialogContent title={dlg?.id ? `Станция ${dlg.code}` : "Новая станция"}>
+        <DialogContent title={dlg?.id ? t("stations.editTitle", { code: dlg.code ?? "" }) : t("stations.newTitle")}>
           <ErrorBox message={err} />
           <div className="space-y-3">
-            <div><Label>Код (как в бюллетене)</Label><Input value={form.code} disabled={!!dlg?.id} onChange={(e) => setForm({ ...form, code: e.target.value })} /></div>
-            <div><Label>Название</Label><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
-            <div><Label>Группа</Label><GroupSelect value={form.group} onChange={(v) => setForm({ ...form, group: v })} /></div>
-            <div><Label>Алиасы кода в данных (через запятую, напр. PSK)</Label><Input value={form.aliases} onChange={(e) => setForm({ ...form, aliases: e.target.value })} /></div>
-            <div className="flex justify-end gap-2 pt-2"><Button variant="outline" onClick={() => setDlg(null)}>Отмена</Button><Button onClick={save}>Сохранить</Button></div>
+            <div><Label>{t("stations.fCode")}</Label><Input value={form.code} disabled={!!dlg?.id} onChange={(e) => setForm({ ...form, code: e.target.value })} /></div>
+            <div><Label>{t("stations.fName")}</Label><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
+            <div><Label>{t("stations.fGroup")}</Label><GroupSelect value={form.group} onChange={(v) => setForm({ ...form, group: v })} /></div>
+            <div className="flex justify-end gap-2 pt-2"><Button variant="outline" onClick={() => setDlg(null)}>{t("common.cancel")}</Button><Button onClick={save}>{t("common.save")}</Button></div>
           </div>
         </DialogContent>
       </Dialog>

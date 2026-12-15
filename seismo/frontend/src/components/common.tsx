@@ -1,6 +1,7 @@
 import { AlertTriangle, ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 import type { ReactNode } from "react";
-import { reasonText } from "@/lib/format";
+import { useT } from "@/i18n/core";
+import { fmtInt, reasonText } from "@/lib/format";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
@@ -37,22 +38,26 @@ export const StatCard = ({ label, value, hint, tone }: { label: string; value: R
 );
 
 export function Pagination({ page, pageSize, total, onChange }: { page: number; pageSize: number; total: number; onChange: (p: number) => void }) {
+  const { t } = useT();
   const pages = Math.max(1, Math.ceil(total / pageSize));
   const from = total ? (page - 1) * pageSize + 1 : 0;
   return (
     <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
-      <span>{from}–{Math.min(page * pageSize, total)} из {total.toLocaleString("ru-RU")}</span>
+      <span>{t("common.paginationRange", { from, to: Math.min(page * pageSize, total), total: fmtInt(total) })}</span>
       <div className="flex items-center gap-1">
-        <Button variant="outline" size="icon" disabled={page <= 1} onClick={() => onChange(page - 1)} aria-label="Назад"><ChevronLeft className="h-4 w-4" /></Button>
-        <span className="px-2">стр. {page} / {pages}</span>
-        <Button variant="outline" size="icon" disabled={page >= pages} onClick={() => onChange(page + 1)} aria-label="Вперёд"><ChevronRight className="h-4 w-4" /></Button>
+        <Button variant="outline" size="icon" disabled={page <= 1} onClick={() => onChange(page - 1)} aria-label={t("common.prev")}><ChevronLeft className="h-4 w-4" /></Button>
+        <span className="px-2">{t("common.paginationPage", { page, pages })}</span>
+        <Button variant="outline" size="icon" disabled={page >= pages} onClick={() => onChange(page + 1)} aria-label={t("common.next")}><ChevronRight className="h-4 w-4" /></Button>
       </div>
     </div>
   );
 }
 
-export const ReasonBadges = ({ reasons }: { reasons: string[] }) => (
-  <div className="flex flex-col gap-1">
-    {reasons.map((r) => <Badge key={r} variant="warn" className="w-fit whitespace-normal">{reasonText(r)}</Badge>)}
-  </div>
-);
+export const ReasonBadges = ({ reasons }: { reasons: string[] }) => {
+  useT();   // перерисовка при смене языка
+  return (
+    <div className="flex flex-col gap-1">
+      {reasons.map((r) => <Badge key={r} variant="warn" className="w-fit whitespace-normal">{reasonText(r)}</Badge>)}
+    </div>
+  );
+};
