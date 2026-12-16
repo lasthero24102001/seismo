@@ -329,22 +329,25 @@ _H_SINGLE = {
     "station": {_hn("Станция"), "stansiya", "station"},
     "date": {_hn("Дата"), "sana", "date"},
     "s_minus_p": {_hn("S-P")},
-    "r_km": {_hn("R км"), "rkm"},
+    "r_km": {_hn("R км"), "rkm", "r", "r(km)"},
     "mb": {_hn("Mb")}, "ml": {_hn("ML")},
     "ep_vp": {_hn("Ep Vp"), "vp"}, "ep_vs": {_hn("Ep Vs"), "vs"}, "ep_vp_vs": {_hn("Ep Vp/Vs"), "vp/vs"},
 }
-_ORIGIN_PREFIX = (_hn("Время в оч"), "ochoqdagi", "origin")
+_ORIGIN_PREFIX = (_hn("Время в оч"), _hn("Время оч"), "ochoqdagi", "origin")   # «Время в очаге» / «Время очага»
 _G_P = {_hn("P волна"), "ptolqin"}
 _G_S = {_hn("S волна"), "stolqin"}
 _G_A_PREFIX = (_hn("A в мк/с"), "amplituda", "amplitude")
 _SUB_PHASE = {_hn("Фаза"), "faza", "phase"}
 _SUB_TIME_PREFIX = (_hn("Время"), "vaqt", "time")
+# В части бюллетеней колонка с датой подписана «Время» (а время P/S/очага — в группах «P волна», «S волна»)
+_DATE_AS_TIME = {_hn("Время"), "vaqt", "time"}
 
 
 def _map_columns(h1: list, h2: list) -> dict[str, int]:
     """Двухстрочная шапка → {поле: индекс колонки}. Неизвестные колонки игнорируются."""
     cols: dict[str, int] = {}
     group = None
+    time_as_date: int | None = None   # колонка «Время» без подзаголовка — запасной вариант для даты
     for i in range(max(len(h1), len(h2))):
         t = _hn(h1[i]) if i < len(h1) else ""
         sub = _hn(h2[i]) if i < len(h2) else ""
@@ -357,6 +360,8 @@ def _map_columns(h1: list, h2: list) -> dict[str, int]:
             field = next((k for k, names in _H_SINGLE.items() if t in names), None)
             if field is None and t.startswith(_ORIGIN_PREFIX):
                 field = "origin_time"
+            if field is None and t in _DATE_AS_TIME and time_as_date is None:
+                time_as_date = i
         elif group in _G_P or group in _G_S:
             pre = "p" if group in _G_P else "s"
             field = f"{pre}_phase" if sub in _SUB_PHASE else f"{pre}_time" if sub.startswith(_SUB_TIME_PREFIX) else None
@@ -364,7 +369,42 @@ def _map_columns(h1: list, h2: list) -> dict[str, int]:
             field = {"p": "amp_p", "s": "amp_s"}.get(sub)
         if field and field not in cols:
             cols[field] = i
+    if "date" not in cols and time_as_date is not None:
+        cols["date"] = time_as_date
     return cols
+
+
+def _find_header(data: list) -> int | None:
+    """Индекс первой строки шапки: есть колонка «Дата», либо колонка «Время» (дата), а строкой ниже — подзаголовки «Фаза»."""
+    for i, r in enumerate(data[:15]):
+        names = {_hn(c) for c in r if c is not None}
+        if names & _H_SINGLE["date"]:
+            return i
+        nxt = data[i + 1] if i + 1 < len(data) else ()
+        if names & _DATE_AS_TIME and any(_hn(c) in _SUB_PHASE for c in nxt):
+            return i
+    return None
+
+
+_MAX_EMPTY_RUN = 1000   # столько подряд пустых строк — конец таблицы
+
+
+def _sheet_rows(ws) -> list[tuple]:
+    """Строки листа без «хвоста» пустых строк. Размер листа в Excel часто завышен (напр. A1:Z1048574 из-за
+    форматирования), а целиком читать миллион пустых строк — это гигабайты памяти и падение процесса."""
+    out: list[tuple] = []
+    empty_run = 0
+    for r in ws.iter_rows(values_only=True):
+        out.append(r)
+        if all(c is None or (isinstance(c, str) and not c.strip()) for c in r):
+            empty_run += 1
+            if empty_run >= _MAX_EMPTY_RUN:
+                break
+        else:
+            empty_run = 0
+    while out and all(c is None or (isinstance(c, str) and not c.strip()) for c in out[-1]):
+        out.pop()
+    return out
 
 
 _NOTE_DATE = ("Дата в файле не указана: взята из ближайшей строки выше "
@@ -457,19 +497,19 @@ def parse_excel(path: Path) -> ParsedFile:
     issues: list[IssueDraft] = []
     used: list[str] = []
     for ws in wb.worksheets:
-        data = list(ws.iter_rows(values_only=True))
-        hi = next((i for i, r in enumerate(data[:15]) if any(_hn(c) in _H_SINGLE["date"] for c in r)), None)
+        data = _sheet_rows(ws)
+        hi = _find_header(data)
         if hi is None:
             if any(c is not None for r in data for c in r):
                 issues.append(IssueDraft("warning", "sheet_skipped",
-                                         f"Лист «{ws.title}» пропущен: не найдена шапка таблицы (колонка «Дата»)"))
+                                         f"Лист «{ws.title}» пропущен: не найдена шапка таблицы (колонка «Дата» или «Время» с датой)"))
             continue
         nxt = data[hi + 1] if hi + 1 < len(data) else ()
         has_sub = any(_hn(c) in _SUB_PHASE for c in nxt)
         cols = _map_columns(list(data[hi]), list(nxt) if has_sub else [])
         if "date" not in cols or "p_time" not in cols:
             issues.append(IssueDraft("warning", "sheet_skipped",
-                                     f"Лист «{ws.title}» пропущен: в шапке нет колонок «Дата» и «P волна / Время»"))
+                                     f"Лист «{ws.title}» пропущен: в шапке нет колонок с датой и «P волна / Время»"))
             continue
         used.append(ws.title)
         start = hi + (2 if has_sub else 1)
@@ -514,6 +554,11 @@ def parse_excel(path: Path) -> ParsedFile:
             issues.append(IssueDraft("warning", "columns_empty",
                                      f"Лист «{ws.title}»: колонки {label(empty_cols)} пусты или содержат только ошибки "
                                      f"Excel (#VALUE! и т.п.) во всех {len(data_rows)} строках — значения не импортированы (NULL)"))
+        extra = _unmapped_columns(data, hi, has_sub, cols, data_rows, start)
+        if extra:
+            issues.append(IssueDraft("info", "columns_unmapped",
+                                     f"Лист «{ws.title}»: колонки {', '.join(f'«{x}»' for x in extra)} не входят в схему базы — "
+                                     f"значения сохранены в исходной строке записи (карточка записи → «Исходная строка»)"))
         if comma_dates:
             issues.append(IssueDraft("info", "date_separator",
                                      f"Лист «{ws.title}»: {comma_dates} дат записаны как дд,мм,гггг — приведены к дд.мм.гггг"))
@@ -529,8 +574,31 @@ def parse_excel(path: Path) -> ParsedFile:
         rows.extend(sheet_rows)
 
     if not used:
-        raise ParseError("Не найдено ни одного листа с таблицей бюллетеня (нужна шапка с колонкой «Дата»)")
+        raise ParseError("Не найдено ни одного листа с таблицей бюллетеня (нужна шапка с колонкой «Дата» или «Время» с датой)")
     return ParsedFile(rows=rows, issues=issues, method="excel", sheets=used)
+
+
+def _unmapped_columns(data: list, hi: int, has_sub: bool, cols: dict[str, int], data_rows: list[ParsedRow], start: int) -> list[str]:
+    """Колонки шапки с данными, которые не сопоставлены ни одному полю БД (напр. PGA, Интенсивность)."""
+    if not data_rows:
+        return []
+    used = set(cols.values())
+    h1, h2 = data[hi], (data[hi + 1] if has_sub else ())
+    names: list[str] = []
+    group = ""
+    for i in range(max(len(h1), len(h2))):
+        t = _text(h1[i]) if i < len(h1) else None
+        sub = _text(h2[i]) if i < len(h2) else None
+        if t:
+            group = t
+        if i in used or not (t or sub):
+            continue
+        if not any(i < len(r) and _text(r[i]) is not None for r in data[start:]):
+            continue
+        label = t if (t and not sub) else (f"{group} / {sub}" if sub else t)
+        if label and label not in names:
+            names.append(label)
+    return names
 
 
 _FIELD_RU = {"p_phase": "фаза P", "p_time": "время P", "s_phase": "фаза S", "s_time": "время S",

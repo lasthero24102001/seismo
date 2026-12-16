@@ -62,22 +62,27 @@ def test_edited_event_keeps_hash(clean):
     assert h == record_hash("OLDY", r)                                             # правленные вручную не трогаем
 
 
-def test_empty_target_is_replaced_but_target_with_data_stops(clean):
-    r = first_row()
+def test_existing_target_is_merged_without_data_loss(clean):
+    """Как у заказчика: и QZLS, и KZLS уже есть, на KZLS — данные. Слияние: ничего не теряется, копии не дублируются."""
+    rows = [r for r in parse_excel(SAMPLES / "SOKH_22_10_2026.xlsx").rows if r.kind == "data"][:6]
     with engine.begin() as c:
-        c.execute(text("INSERT INTO stations (code) VALUES ('OLDZ'), ('NEWZ')"))
-        m7.rename_station(c, "OLDZ", "NEWZ")                                      # NEWZ пустая — заменяется
-        assert c.execute(text("SELECT count(*) FROM stations WHERE code IN ('OLDZ','NEWZ')")).scalar() == 1
-        assert c.execute(text("SELECT count(*) FROM stations WHERE code = 'NEWZ'")).scalar() == 1
-        c.execute(text("DELETE FROM stations WHERE code = 'NEWZ'"))
-    with pytest.raises(RuntimeError, match="слейте"):
-        with engine.begin() as c:
-            a = c.execute(text("INSERT INTO stations (code) VALUES ('OLDW') RETURNING id")).scalar()
-            b = c.execute(text("INSERT INTO stations (code) VALUES ('NEWW') RETURNING id")).scalar()
-            add_event(c, b, "NEWW", r)
-            m7.rename_station(c, "OLDW", "NEWW")
-    with engine.begin() as c:                                                      # откат транзакции — тестовых станций нет
-        assert c.execute(text("SELECT count(*) FROM stations WHERE code IN ('OLDW','NEWW')")).scalar() == 0
+        gid = c.execute(text("INSERT INTO station_groups (code) VALUES ('GRPM') RETURNING id")).scalar()
+        old = c.execute(text("INSERT INTO stations (code, name, group_id) VALUES ('OLDM', 'Имя', :g) RETURNING id"), {"g": gid}).scalar()
+        new = c.execute(text("INSERT INTO stations (code) VALUES ('NEWM') RETURNING id")).scalar()
+        for r in rows[:4]:
+            add_event(c, new, "NEWM", r)           # данные уже на новой станции
+        for r in rows[2:]:
+            add_event(c, old, "OLDM", r)           # 2 копии + 2 новые записи на старой
+        m7.rename_station(c, "OLDM", "NEWM")
+        st = c.execute(text("SELECT code, name, group_id, aliases FROM stations WHERE code IN ('OLDM','NEWM')")).all()
+        hashes = {h for (h,) in c.execute(text("SELECT record_hash FROM seismic_events WHERE station_id = :i"), {"i": new})}
+        n = c.execute(text("SELECT count(*) FROM seismic_events WHERE station_id = :i"), {"i": new}).scalar()
+        c.execute(text("DELETE FROM seismic_events WHERE station_id = :i"), {"i": new})
+        c.execute(text("DELETE FROM stations WHERE code = 'NEWM'"))
+        c.execute(text("DELETE FROM station_groups WHERE id = :i"), {"i": gid})
+    assert len(st) == 1 and st[0].code == "NEWM"                                   # старая исчезла, осталась одна
+    assert st[0].name == "Имя" and st[0].group_id == gid and st[0].aliases == ["OLDM"]
+    assert n == 6 and hashes == {record_hash("NEWM", r) for r in rows}             # 4 + 2 новые, копии не задвоились
 
 
 def test_add_new_stations_idempotent_no_group(clean):

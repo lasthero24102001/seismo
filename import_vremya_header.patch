@@ -1,0 +1,361 @@
+diff --git a/seismo/README.md b/seismo/README.md
+index 232194b..bc894d2 100644
+--- a/seismo/README.md
++++ b/seismo/README.md
+@@ -55,6 +55,7 @@ API: `GET /api/stations?group=AGMK`, `GET /api/stations/groups`.
+ магнитуды, скорости и станцию. После сохранения проверки пересчитываются (если замечаний нет — пометка снимается сама),
+ исходная строка из файла сохраняется, а каждая правка пишется в «Историю изменений» записи («было → стало», кто и когда).
+ Отчёты и Excel всегда строятся по актуальным значениям из PostgreSQL.
++* **Раскладка Excel определяется по заголовкам**, а не по позициям. Колонка даты может называться «Дата» или «Время» (если под ней в шапке нет подзаголовка, а время P/S лежит в группах «P волна» / «S волна»); «Время очага» = время в очаге; допустимы «R», «R км», «R(km)». Колонки вне схемы БД (Counts, Sensitivty, PGA, Интенсивность и т.п.) не теряются: значения остаются в исходной строке записи (`raw`), в журнале файла об этом есть пометка. Хвост пустых строк листа (например, размер `A1:Z1048574` из-за форматирования) не читается.
+ 
+ ## Как обрабатываются данные
+ Подробный разбор исходных файлов и принятые решения — в [`docs/ANALYSIS.md`](docs/ANALYSIS.md). Главное:
+diff --git a/seismo/backend/app/services/parsing.py b/seismo/backend/app/services/parsing.py
+index a2e4e18..c4bc27d 100644
+--- a/seismo/backend/app/services/parsing.py
++++ b/seismo/backend/app/services/parsing.py
+@@ -329,22 +329,25 @@ _H_SINGLE = {
+     "station": {_hn("Станция"), "stansiya", "station"},
+     "date": {_hn("Дата"), "sana", "date"},
+     "s_minus_p": {_hn("S-P")},
+-    "r_km": {_hn("R км"), "rkm"},
++    "r_km": {_hn("R км"), "rkm", "r", "r(km)"},
+     "mb": {_hn("Mb")}, "ml": {_hn("ML")},
+     "ep_vp": {_hn("Ep Vp"), "vp"}, "ep_vs": {_hn("Ep Vs"), "vs"}, "ep_vp_vs": {_hn("Ep Vp/Vs"), "vp/vs"},
+ }
+-_ORIGIN_PREFIX = (_hn("Время в оч"), "ochoqdagi", "origin")
++_ORIGIN_PREFIX = (_hn("Время в оч"), _hn("Время оч"), "ochoqdagi", "origin")   # «Время в очаге» / «Время очага»
+ _G_P = {_hn("P волна"), "ptolqin"}
+ _G_S = {_hn("S волна"), "stolqin"}
+ _G_A_PREFIX = (_hn("A в мк/с"), "amplituda", "amplitude")
+ _SUB_PHASE = {_hn("Фаза"), "faza", "phase"}
+ _SUB_TIME_PREFIX = (_hn("Время"), "vaqt", "time")
++# В части бюллетеней колонка с датой подписана «Время» (а время P/S/очага — в группах «P волна», «S волна»)
++_DATE_AS_TIME = {_hn("Время"), "vaqt", "time"}
+ 
+ 
+ def _map_columns(h1: list, h2: list) -> dict[str, int]:
+     """Двухстрочная шапка → {поле: индекс колонки}. Неизвестные колонки игнорируются."""
+     cols: dict[str, int] = {}
+     group = None
++    time_as_date: int | None = None   # колонка «Время» без подзаголовка — запасной вариант для даты
+     for i in range(max(len(h1), len(h2))):
+         t = _hn(h1[i]) if i < len(h1) else ""
+         sub = _hn(h2[i]) if i < len(h2) else ""
+@@ -357,6 +360,8 @@ def _map_columns(h1: list, h2: list) -> dict[str, int]:
+             field = next((k for k, names in _H_SINGLE.items() if t in names), None)
+             if field is None and t.startswith(_ORIGIN_PREFIX):
+                 field = "origin_time"
++            if field is None and t in _DATE_AS_TIME and time_as_date is None:
++                time_as_date = i
+         elif group in _G_P or group in _G_S:
+             pre = "p" if group in _G_P else "s"
+             field = f"{pre}_phase" if sub in _SUB_PHASE else f"{pre}_time" if sub.startswith(_SUB_TIME_PREFIX) else None
+@@ -364,9 +369,44 @@ def _map_columns(h1: list, h2: list) -> dict[str, int]:
+             field = {"p": "amp_p", "s": "amp_s"}.get(sub)
+         if field and field not in cols:
+             cols[field] = i
++    if "date" not in cols and time_as_date is not None:
++        cols["date"] = time_as_date
+     return cols
+ 
+ 
++def _find_header(data: list) -> int | None:
++    """Индекс первой строки шапки: есть колонка «Дата», либо колонка «Время» (дата), а строкой ниже — подзаголовки «Фаза»."""
++    for i, r in enumerate(data[:15]):
++        names = {_hn(c) for c in r if c is not None}
++        if names & _H_SINGLE["date"]:
++            return i
++        nxt = data[i + 1] if i + 1 < len(data) else ()
++        if names & _DATE_AS_TIME and any(_hn(c) in _SUB_PHASE for c in nxt):
++            return i
++    return None
++
++
++_MAX_EMPTY_RUN = 1000   # столько подряд пустых строк — конец таблицы
++
++
++def _sheet_rows(ws) -> list[tuple]:
++    """Строки листа без «хвоста» пустых строк. Размер листа в Excel часто завышен (напр. A1:Z1048574 из-за
++    форматирования), а целиком читать миллион пустых строк — это гигабайты памяти и падение процесса."""
++    out: list[tuple] = []
++    empty_run = 0
++    for r in ws.iter_rows(values_only=True):
++        out.append(r)
++        if all(c is None or (isinstance(c, str) and not c.strip()) for c in r):
++            empty_run += 1
++            if empty_run >= _MAX_EMPTY_RUN:
++                break
++        else:
++            empty_run = 0
++    while out and all(c is None or (isinstance(c, str) and not c.strip()) for c in out[-1]):
++        out.pop()
++    return out
++
++
+ _NOTE_DATE = ("Дата в файле не указана: взята из ближайшей строки выше "
+               "(на этом листе дата проставлена один раз на сутки; порядок времён подтверждает ту же дату)")
+ 
+@@ -457,19 +497,19 @@ def parse_excel(path: Path) -> ParsedFile:
+     issues: list[IssueDraft] = []
+     used: list[str] = []
+     for ws in wb.worksheets:
+-        data = list(ws.iter_rows(values_only=True))
+-        hi = next((i for i, r in enumerate(data[:15]) if any(_hn(c) in _H_SINGLE["date"] for c in r)), None)
++        data = _sheet_rows(ws)
++        hi = _find_header(data)
+         if hi is None:
+             if any(c is not None for r in data for c in r):
+                 issues.append(IssueDraft("warning", "sheet_skipped",
+-                                         f"Лист «{ws.title}» пропущен: не найдена шапка таблицы (колонка «Дата»)"))
++                                         f"Лист «{ws.title}» пропущен: не найдена шапка таблицы (колонка «Дата» или «Время» с датой)"))
+             continue
+         nxt = data[hi + 1] if hi + 1 < len(data) else ()
+         has_sub = any(_hn(c) in _SUB_PHASE for c in nxt)
+         cols = _map_columns(list(data[hi]), list(nxt) if has_sub else [])
+         if "date" not in cols or "p_time" not in cols:
+             issues.append(IssueDraft("warning", "sheet_skipped",
+-                                     f"Лист «{ws.title}» пропущен: в шапке нет колонок «Дата» и «P волна / Время»"))
++                                     f"Лист «{ws.title}» пропущен: в шапке нет колонок с датой и «P волна / Время»"))
+             continue
+         used.append(ws.title)
+         start = hi + (2 if has_sub else 1)
+@@ -514,6 +554,11 @@ def parse_excel(path: Path) -> ParsedFile:
+             issues.append(IssueDraft("warning", "columns_empty",
+                                      f"Лист «{ws.title}»: колонки {label(empty_cols)} пусты или содержат только ошибки "
+                                      f"Excel (#VALUE! и т.п.) во всех {len(data_rows)} строках — значения не импортированы (NULL)"))
++        extra = _unmapped_columns(data, hi, has_sub, cols, data_rows, start)
++        if extra:
++            issues.append(IssueDraft("info", "columns_unmapped",
++                                     f"Лист «{ws.title}»: колонки {', '.join(f'«{x}»' for x in extra)} не входят в схему базы — "
++                                     f"значения сохранены в исходной строке записи (карточка записи → «Исходная строка»)"))
+         if comma_dates:
+             issues.append(IssueDraft("info", "date_separator",
+                                      f"Лист «{ws.title}»: {comma_dates} дат записаны как дд,мм,гггг — приведены к дд.мм.гггг"))
+@@ -529,10 +574,33 @@ def parse_excel(path: Path) -> ParsedFile:
+         rows.extend(sheet_rows)
+ 
+     if not used:
+-        raise ParseError("Не найдено ни одного листа с таблицей бюллетеня (нужна шапка с колонкой «Дата»)")
++        raise ParseError("Не найдено ни одного листа с таблицей бюллетеня (нужна шапка с колонкой «Дата» или «Время» с датой)")
+     return ParsedFile(rows=rows, issues=issues, method="excel", sheets=used)
+ 
+ 
++def _unmapped_columns(data: list, hi: int, has_sub: bool, cols: dict[str, int], data_rows: list[ParsedRow], start: int) -> list[str]:
++    """Колонки шапки с данными, которые не сопоставлены ни одному полю БД (напр. PGA, Интенсивность)."""
++    if not data_rows:
++        return []
++    used = set(cols.values())
++    h1, h2 = data[hi], (data[hi + 1] if has_sub else ())
++    names: list[str] = []
++    group = ""
++    for i in range(max(len(h1), len(h2))):
++        t = _text(h1[i]) if i < len(h1) else None
++        sub = _text(h2[i]) if i < len(h2) else None
++        if t:
++            group = t
++        if i in used or not (t or sub):
++            continue
++        if not any(i < len(r) and _text(r[i]) is not None for r in data[start:]):
++            continue
++        label = t if (t and not sub) else (f"{group} / {sub}" if sub else t)
++        if label and label not in names:
++            names.append(label)
++    return names
++
++
+ _FIELD_RU = {"p_phase": "фаза P", "p_time": "время P", "s_phase": "фаза S", "s_time": "время S",
+              "origin_time": "время в очаге", "s_minus_p": "S-P", "r_km": "R км", "amp_p": "A(P)", "amp_s": "A(S)",
+              "mb": "Mb", "ml": "ML", "ep_vp": "Ep Vp", "ep_vs": "Ep Vs", "ep_vp_vs": "Ep Vp/Vs"}
+diff --git a/seismo/backend/tests/test_rename_stations.py b/seismo/backend/tests/test_rename_stations.py
+index 8951aee..8b23df6 100644
+--- a/seismo/backend/tests/test_rename_stations.py
++++ b/seismo/backend/tests/test_rename_stations.py
+@@ -62,22 +62,27 @@ def test_edited_event_keeps_hash(clean):
+     assert h == record_hash("OLDY", r)                                             # правленные вручную не трогаем
+ 
+ 
+-def test_empty_target_is_replaced_but_target_with_data_stops(clean):
+-    r = first_row()
++def test_existing_target_is_merged_without_data_loss(clean):
++    """Как у заказчика: и QZLS, и KZLS уже есть, на KZLS — данные. Слияние: ничего не теряется, копии не дублируются."""
++    rows = [r for r in parse_excel(SAMPLES / "SOKH_22_10_2026.xlsx").rows if r.kind == "data"][:6]
+     with engine.begin() as c:
+-        c.execute(text("INSERT INTO stations (code) VALUES ('OLDZ'), ('NEWZ')"))
+-        m7.rename_station(c, "OLDZ", "NEWZ")                                      # NEWZ пустая — заменяется
+-        assert c.execute(text("SELECT count(*) FROM stations WHERE code IN ('OLDZ','NEWZ')")).scalar() == 1
+-        assert c.execute(text("SELECT count(*) FROM stations WHERE code = 'NEWZ'")).scalar() == 1
+-        c.execute(text("DELETE FROM stations WHERE code = 'NEWZ'"))
+-    with pytest.raises(RuntimeError, match="слейте"):
+-        with engine.begin() as c:
+-            a = c.execute(text("INSERT INTO stations (code) VALUES ('OLDW') RETURNING id")).scalar()
+-            b = c.execute(text("INSERT INTO stations (code) VALUES ('NEWW') RETURNING id")).scalar()
+-            add_event(c, b, "NEWW", r)
+-            m7.rename_station(c, "OLDW", "NEWW")
+-    with engine.begin() as c:                                                      # откат транзакции — тестовых станций нет
+-        assert c.execute(text("SELECT count(*) FROM stations WHERE code IN ('OLDW','NEWW')")).scalar() == 0
++        gid = c.execute(text("INSERT INTO station_groups (code) VALUES ('GRPM') RETURNING id")).scalar()
++        old = c.execute(text("INSERT INTO stations (code, name, group_id) VALUES ('OLDM', 'Имя', :g) RETURNING id"), {"g": gid}).scalar()
++        new = c.execute(text("INSERT INTO stations (code) VALUES ('NEWM') RETURNING id")).scalar()
++        for r in rows[:4]:
++            add_event(c, new, "NEWM", r)           # данные уже на новой станции
++        for r in rows[2:]:
++            add_event(c, old, "OLDM", r)           # 2 копии + 2 новые записи на старой
++        m7.rename_station(c, "OLDM", "NEWM")
++        st = c.execute(text("SELECT code, name, group_id, aliases FROM stations WHERE code IN ('OLDM','NEWM')")).all()
++        hashes = {h for (h,) in c.execute(text("SELECT record_hash FROM seismic_events WHERE station_id = :i"), {"i": new})}
++        n = c.execute(text("SELECT count(*) FROM seismic_events WHERE station_id = :i"), {"i": new}).scalar()
++        c.execute(text("DELETE FROM seismic_events WHERE station_id = :i"), {"i": new})
++        c.execute(text("DELETE FROM stations WHERE code = 'NEWM'"))
++        c.execute(text("DELETE FROM station_groups WHERE id = :i"), {"i": gid})
++    assert len(st) == 1 and st[0].code == "NEWM"                                   # старая исчезла, осталась одна
++    assert st[0].name == "Имя" and st[0].group_id == gid and st[0].aliases == ["OLDM"]
++    assert n == 6 and hashes == {record_hash("NEWM", r) for r in rows}             # 4 + 2 новые, копии не задвоились
+ 
+ 
+ def test_add_new_stations_idempotent_no_group(clean):
+diff --git a/seismo/backend/tests/test_time_header.py b/seismo/backend/tests/test_time_header.py
+new file mode 100644
+index 0000000..db10cca
+--- /dev/null
++++ b/seismo/backend/tests/test_time_header.py
+@@ -0,0 +1,139 @@
++"""Бюллетени, где колонка с датой подписана «Время» (MUR2, mur3, muruntau3, mura): раньше импорт падал
++с «Не найдено ни одного листа с таблицей бюллетеня», и станцию нельзя было задать даже вручную."""
++import time as _time
++import tracemalloc
++from datetime import datetime, time
++from decimal import Decimal
++
++import openpyxl
++import pytest
++from openpyxl.styles import PatternFill
++
++from app.db import SessionLocal
++from app.models import SeismicEvent
++from app.services.parsing import ParseError, parse_excel
++
++H1_MUR = ["№", "Время", "P волна", None, "S волна", None, "Время очага", "S-P", "R(km)", "А в мк/с", None, "MB", "ML", None, "Counts", None, "Sensitivty"]
++H2_MUR = [None, None, "Фаза", "Время ч,м,с,", "Фаза", "Время ч,м,с,", None, None, None, "P", "S", None, None, None, "P", "S", None]
++
++
++def mur_row(n, day=2, p="09:14:01,3", s="09:14:09,8", o="09:13:49,7", sp=time(0, 0, 8, 500000)):
++    return [n, datetime(2026, 1, day), "Pg", p, "Sg", s, o, sp, 68.1, 0.77, 0.93, 2.58, 2.17, None, 2068, 2500, 3.7e-08]
++
++
++def make(path, sheets):
++    wb = openpyxl.Workbook()
++    wb.remove(wb.active)
++    for title, rows in sheets.items():
++        ws = wb.create_sheet(title)
++        for r in rows:
++            ws.append(r)
++    wb.save(path)
++    return path
++
++
++@pytest.fixture()
++def mur_file(tmp_path):
++    return make(tmp_path / "MUR2.xlsx", {"list": [H1_MUR, H2_MUR, mur_row(1), mur_row(2, p="11:11:42,3", s="11:11:46,3", o="11:11:36,8", sp=time(0, 0, 4)), mur_row(3, day=3)]})
++
++
++def test_date_column_labelled_vremya(mur_file):
++    pf = parse_excel(mur_file)
++    rows = [r for r in pf.rows if r.kind == "data"]
++    assert len(rows) == 3 and pf.sheets == ["list"]
++    r = rows[0]
++    assert r.event_date.isoformat() == "2026-01-02" and r.p_phase == "Pg" and r.s_phase == "Sg"
++    assert r.p_time == time(9, 14, 1, 300000) and r.s_time == time(9, 14, 9, 800000)
++    assert r.origin_time == time(9, 13, 49, 700000)                      # «Время очага» — это время в очаге, а не дата
++    assert r.nums["s_minus_p"] == Decimal("8.5") and r.nums["r_km"] == Decimal("68.1")   # «R(km)»
++    assert r.nums["amp_p"] == Decimal("0.77") and r.nums["amp_s"] == Decimal("0.93")     # «А в мк/с» (кириллическая А)
++    assert r.nums["mb"] == Decimal("2.58") and r.nums["ml"] == Decimal("2.17")
++    assert r.flags == []                                                  # корректная строка не помечается
++    codes = {i.code for i in pf.issues}
++    assert "columns_unmapped" in codes                                    # Counts/Sensitivty не теряются молча
++    assert next(i for i in pf.issues if i.code == "columns_unmapped").message.count("Counts") == 2
++    assert r.raw[14] == 2068                                              # …а сохранены в исходной строке
++
++
++def test_station_column_and_dotted_time_header(tmp_path):
++    h1 = ["№", "Станция", "Время", "P волна", None, "S волна", None, "Время очага", "S-P", "R", "А в мк/с", None, "MB", "ML"]
++    h2 = [None, None, None, "Фаза", "Время ч.м.с.", "Фаза", "Время ч.м.с.", None, None, None, "P", "S", None, None]
++    row = [1, "MUR3", datetime(2026, 1, 2), "P", "09:14:01,3", "S", "09:14:09,8", "09:13:49,7", time(0, 0, 8, 500000), 68.1, 0.77, 0.93, 2.58, 2.17]
++    pf = parse_excel(make(tmp_path / "muruntau3.xlsx", {"Лист1": [h1, h2, row]}))
++    r = next(r for r in pf.rows if r.kind == "data")
++    assert r.station_raw == "MUR3" and r.event_date.isoformat() == "2026-01-02" and r.p_time == time(9, 14, 1, 300000)
++    assert r.nums["r_km"] == Decimal("68.1") and r.nums["mb"] == Decimal("2.58")
++
++
++def test_accelerometer_layout_with_text_dates_and_excel_errors(tmp_path):
++    """mura.xlsx: даты текстом «21,08,2025», S-P = #VALUE!, колонки PGA/Интенсивность вне схемы БД."""
++    h1 = ["№", "Время", "P волна", None, "S волна", None, "Время очага", "S-P", "R", "PGA, см/с2", "Интенсивность", None, "Максималь каунт акселерометр", "Sensitivty"]
++    h2 = [None, None, "Фаза", "Время ч,м,с,", "Фаза", "Время ч,м,с,", None, None, None, None, None, None, None, None]
++    rows = [[i, f"{20 + i},08,2025", "P", "11:47:17,9", "S", "11:47:18,8", "11:47:16,7", "#VALUE!", 7.6, 0.81, 1.5, None, 3418, 0.0002] for i in (1, 2, 3)]
++    pf = parse_excel(make(tmp_path / "mura.xlsx", {"sentabr": [h1, h2, *rows]}))
++    data = [r for r in pf.rows if r.kind == "data"]
++    assert [r.event_date.isoformat() for r in data] == ["2025-08-21", "2025-08-22", "2025-08-23"]
++    assert all(r.nums["s_minus_p"] is None and r.nums["r_km"] == Decimal("7.6") for r in data)
++    assert all(not any(f.startswith("excel_error") for f in r.flags) for r in data)   # «мёртвая» колонка — один вывод на лист
++    msgs = {i.code: i.message for i in pf.issues}
++    assert "PGA, см/с2" in msgs["columns_unmapped"] and "Интенсивность" in msgs["columns_unmapped"]
++    assert "columns_empty" in msgs and "date_separator" in msgs
++
++
++def test_date_column_still_wins_over_vremya(tmp_path):
++    """Старый формат («Дата» + P волна/Время) разбирается как раньше: «Время» не подменяет «Дата»."""
++    h1 = ["No", "Станция", "Дата", "P волна", None, "S волна", None, "Время в очаге", "S-P", "R км", "A в мк/с", None, "Mb", "ML"]
++    h2 = [None, None, None, "Фаза", "Время", "Фаза", "Время", None, None, None, "P", "S", None, None]
++    row = [1, "SOKH", datetime(2026, 3, 5), "eP", "01:59:27,0", "eS", "02:00:01,5", "01:59:10,0", 34.5, 280.4, 1.2, 2.3, 3.4, 3.1]
++    pf = parse_excel(make(tmp_path / "x.xlsx", {"a": [h1, h2, row]}))
++    r = next(r for r in pf.rows if r.kind == "data")
++    assert r.station_raw == "SOKH" and r.event_date.isoformat() == "2026-03-05" and r.origin_time == time(1, 59, 10)
++
++
++def test_no_table_still_gives_clear_error(tmp_path):
++    with pytest.raises(ParseError, match="Не найдено ни одного листа"):
++        parse_excel(make(tmp_path / "junk.xlsx", {"a": [["foo", "bar"], [1, 2]]}))
++
++
++def test_sheet_with_million_row_dimension_does_not_exhaust_memory(tmp_path, mur_file):
++    """mura.xlsx: размер листа A1:Z1048574 (форматирование) раньше приводил к чтению миллиона пустых строк и падению процесса."""
++    wb = openpyxl.load_workbook(mur_file)
++    wb["list"].cell(row=1048574, column=26).fill = PatternFill("solid", fgColor="FFFF00")   # пустая ячейка с форматом растягивает размер листа
++    big = tmp_path / "big.xlsx"
++    wb.save(big)
++    assert openpyxl.load_workbook(big).worksheets[0].max_row == 1048574
++    tracemalloc.start()
++    t0 = _time.time()
++    pf = parse_excel(big)
++    peak = tracemalloc.get_traced_memory()[1]
++    tracemalloc.stop()
++    assert len([r for r in pf.rows if r.kind == "data"]) == 3
++    assert _time.time() - t0 < 20 and peak < 200 * 1024 * 1024
++
++
++def test_full_import_flow_station_by_filename_then_manual(admin, mur_file, tmp_path):
++    """Сценарий пользователя: файл MUR2.xlsx → импорт в базу; файл без станции в имени → задаём станцию вручную → импорт."""
++    admin.post("/api/stations", json={"code": "MUR2"})
++    r = admin.post("/api/imports/preview", files=[("files", ("MUR2.xlsx", mur_file.read_bytes(), "x"))]).json()
++    f = r["files"][0]
++    assert f["station_code"] == "MUR2" and f["rows_total"] == 3 and f["rows_error"] == 0 and f["status"] == "preview"
++    done = admin.post(f"/api/imports/{r['id']}/commit").json()
++    assert done["rows_imported"] == 3
++    with SessionLocal() as db:
++        ev = db.query(SeismicEvent).join(SeismicEvent.station).filter_by().all()
++        assert len(ev) == 3 and {e.station.code for e in ev} == {"MUR2"}
++        first = min(ev, key=lambda e: (e.event_date, e.p_time))
++        assert first.origin_time == time(9, 13, 49, 700000) and first.mb == Decimal("2.58")
++
++    # повторная загрузка — только дубликаты
++    r2 = admin.post("/api/imports/preview", files=[("files", ("MUR2.xlsx", mur_file.read_bytes(), "x"))]).json()
++    assert r2["files"][0]["rows_duplicate"] == 3 and r2["files"][0]["rows_imported"] == 0
++    admin.post(f"/api/imports/{r2['id']}/cancel")
++
++    # имя файла без станции: данные читаются, станция задаётся вручную
++    r3 = admin.post("/api/imports/preview", files=[("files", ("бюллетень_ноябрь.xlsx", mur_file.read_bytes(), "x"))]).json()
++    f3 = r3["files"][0]
++    assert f3["station_code"] is None and f3["status"] != "failed" or f3["station_code"] is None
++    r4 = admin.patch(f"/api/imports/{r3['id']}/files/{f3['id']}", json={"station_code": "MUR2"}).json()
++    assert r4["files"][0]["station_code"] == "MUR2" and r4["files"][0]["rows_total"] == 3   # раньше: «нет ни одного листа»
++    assert r4["files"][0]["rows_duplicate"] == 3                                            # те же записи — уже в базе
