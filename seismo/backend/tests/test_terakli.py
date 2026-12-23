@@ -55,7 +55,7 @@ def test_velocities_for_vp_vs_headers_and_null_for_first_sheets(admin):
     assert abs(may["ep_vp_vs"] - 1.7515432) < 1e-6 and may["ep_vp"] is not None and may["ep_vs"] is not None
     jan = admin.get("/api/events", params={"stations": "TRKL", "date_from": "2026-01-01", "date_to": "2026-01-01",
                                            "sort": "p_time", "order": "asc"}).json()["items"][0]
-    assert jan["ep_vp_vs"] is None and jan["s_minus_p"] == 45.5 and jan["r_km"] == 435
+    assert jan["ep_vp_vs"] is not None and jan["s_minus_p"] == 45.5 and jan["r_km"] == 435   # Ep — расчётное: в листе колонки нет
     assert not any(x.startswith("missing:") for x in jan["review_reasons"])   # отсутствие колонок не помечает строки
 
 

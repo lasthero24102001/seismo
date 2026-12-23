@@ -15,8 +15,8 @@ SORTABLE = {
     "station": Station.code, "date": SeismicEvent.event_date, "p_time": SeismicEvent.p_time,
     "s_time": SeismicEvent.s_time, "origin_time": SeismicEvent.origin_time, "s_minus_p": SeismicEvent.s_minus_p,
     "r_km": SeismicEvent.r_km, "amp_p": SeismicEvent.amp_p, "amp_s": SeismicEvent.amp_s, "mb": SeismicEvent.mb,
-    "ml": SeismicEvent.ml, "ep_vp": SeismicEvent.ep_vp, "ep_vs": SeismicEvent.ep_vs,
-    "ep_vp_vs": SeismicEvent.ep_vp_vs, "no": SeismicEvent.source_no,
+    "ml": SeismicEvent.ml, "ep_vp": SeismicEvent.ep_vp_calc, "ep_vs": SeismicEvent.ep_vs_calc,
+    "ep_vp_vs": SeismicEvent.ep_vp_vs_calc, "no": SeismicEvent.source_no,
 }
 
 
@@ -83,7 +83,8 @@ def apply_filters(stmt: Select, f: EventFilter) -> Select:
 def to_event_out(e: SeismicEvent) -> dict:
     d = {c: getattr(e, c) for c in (
         "id", "source_no", "event_date", "p_phase", "p_time", "s_phase", "s_time", "origin_time", "s_minus_p",
-        "r_km", "amp_p", "amp_s", "mb", "ml", "ep_vp", "ep_vs", "ep_vp_vs", "needs_review", "review_reasons",
+        "r_km", "amp_p", "amp_s", "mb", "ml", "needs_review", "review_reasons",
         "review_comment")}
+    d["ep_vp"], d["ep_vs"], d["ep_vp_vs"] = e.ep_vp_calc, e.ep_vs_calc, e.ep_vp_vs_calc
     d["station_code"], d["station_name"] = e.station.code, e.station.name
     return d

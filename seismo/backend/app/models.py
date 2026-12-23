@@ -5,10 +5,10 @@ from decimal import Decimal
 
 from sqlalchemy import (
     ARRAY, BigInteger, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer,
-    Numeric, String, Text, UniqueConstraint, func, text,
+    Numeric, String, Text, UniqueConstraint, case, cast, func, text, type_coerce,
 )
 from sqlalchemy.dialects.postgresql import JSONB, TIME
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
 
 from .db import Base
 
@@ -156,6 +156,34 @@ class SeismicEvent(Base):
         Index("ix_event_review", "needs_review", postgresql_where=text("needs_review")),
         Index("ix_event_key", "station_id", "event_date", "p_time"),
     )
+
+
+def _ep_columns():
+    """Расчётные Ep Vp, Ep Vs, Ep Vp/Vs (значения из бюллетеня, если они есть, имеют приоритет):
+         Ep Vp = R км / (время P − время в очаге)
+         Ep Vs = R км / (время S − время в очаге)
+         Ep Vp/Vs = Ep Vp / Ep Vs
+    Считаются в БД при чтении: не хранятся, поэтому всегда соответствуют текущим R и временам (в т.ч. после правки)
+    и не влияют на record_hash (защиту от дублей). Переход через полночь учитывается; если данных нет
+    или разность времён не положительна — значения нет."""
+    c = SeismicEvent.__table__.c
+
+    def speed(arrival):
+        dt = cast(func.extract("epoch", arrival), Numeric) - cast(func.extract("epoch", c.origin_time), Numeric)
+        dt = case((dt < -43200, dt + 86400), else_=dt)          # очаг до полуночи, вступление после
+        return case((dt > 0, c.r_km / dt))
+
+    vp = func.coalesce(c.ep_vp, speed(c.p_time))                # без округления — для отношения
+    vs = func.coalesce(c.ep_vs, speed(c.s_time))
+
+    def rounded(stored, computed):
+        return column_property(type_coerce(func.coalesce(stored, func.round(computed, 4)), Numeric))
+
+    return (rounded(c.ep_vp, speed(c.p_time)), rounded(c.ep_vs, speed(c.s_time)),
+            rounded(c.ep_vp_vs, vp / func.nullif(vs, 0)))
+
+
+SeismicEvent.ep_vp_calc, SeismicEvent.ep_vs_calc, SeismicEvent.ep_vp_vs_calc = _ep_columns()
 
 
 class AuditLog(Base):

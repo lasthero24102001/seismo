@@ -54,7 +54,7 @@ def test_august_report_works(admin):
     rep = admin.get("/api/reports", params={"date_from": "2026-08-01", "date_to": "2026-08-31", "stations": "KOYT"}).json()
     assert rep["total"] == 147 and rep["message"] is None   # ровно строки листа avgust
     ev = rep["events"][0]
-    assert ev["event_date"] == "2026-08-01" and ev["s_minus_p"] == 10.2 and ev["mb"] == 2.1 and ev["ep_vp_vs"] is None
+    assert ev["event_date"] == "2026-08-01" and ev["s_minus_p"] == 10.2 and ev["mb"] == 2.1 and ev["ep_vp_vs"] == 1.7357   # в бюллетене колонки нет — расчётное
 
 
 def test_no_garbage_in_ep_columns_and_flags_not_noisy(admin):

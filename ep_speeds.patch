@@ -1,0 +1,248 @@
+diff --git a/seismo/README.md b/seismo/README.md
+index bc894d2..e293224 100644
+--- a/seismo/README.md
++++ b/seismo/README.md
+@@ -55,6 +55,7 @@ API: `GET /api/stations?group=AGMK`, `GET /api/stations/groups`.
+ магнитуды, скорости и станцию. После сохранения проверки пересчитываются (если замечаний нет — пометка снимается сама),
+ исходная строка из файла сохраняется, а каждая правка пишется в «Историю изменений» записи («было → стало», кто и когда).
+ Отчёты и Excel всегда строятся по актуальным значениям из PostgreSQL.
++* **Ep Vp = R / (P − очаг)**, **Ep Vs = R / (S − очаг)**, **Ep Vp/Vs = Ep Vp / Ep Vs** (4 знака) рассчитываются при чтении, если в бюллетене значения нет: в таблице, карточке, отчётах и Excel; в БД не записываются.
+ * **Раскладка Excel определяется по заголовкам**, а не по позициям. Колонка даты может называться «Дата» или «Время» (если под ней в шапке нет подзаголовка, а время P/S лежит в группах «P волна» / «S волна»); «Время очага» = время в очаге; допустимы «R», «R км», «R(km)». Колонки вне схемы БД (Counts, Sensitivty, PGA, Интенсивность и т.п.) не теряются: значения остаются в исходной строке записи (`raw`), в журнале файла об этом есть пометка. Хвост пустых строк листа (например, размер `A1:Z1048574` из-за форматирования) не читается.
+ 
+ ## Как обрабатываются данные
+diff --git a/seismo/backend/app/models.py b/seismo/backend/app/models.py
+index 77fd363..73940d2 100644
+--- a/seismo/backend/app/models.py
++++ b/seismo/backend/app/models.py
+@@ -5,10 +5,10 @@ from decimal import Decimal
+ 
+ from sqlalchemy import (
+     ARRAY, BigInteger, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer,
+-    Numeric, String, Text, UniqueConstraint, func, text,
++    Numeric, String, Text, UniqueConstraint, case, cast, func, text, type_coerce,
+ )
+ from sqlalchemy.dialects.postgresql import JSONB, TIME
+-from sqlalchemy.orm import Mapped, mapped_column, relationship
++from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
+ 
+ from .db import Base
+ 
+@@ -158,6 +158,34 @@ class SeismicEvent(Base):
+     )
+ 
+ 
++def _ep_columns():
++    """Расчётные Ep Vp, Ep Vs, Ep Vp/Vs (значения из бюллетеня, если они есть, имеют приоритет):
++         Ep Vp = R км / (время P − время в очаге)
++         Ep Vs = R км / (время S − время в очаге)
++         Ep Vp/Vs = Ep Vp / Ep Vs
++    Считаются в БД при чтении: не хранятся, поэтому всегда соответствуют текущим R и временам (в т.ч. после правки)
++    и не влияют на record_hash (защиту от дублей). Переход через полночь учитывается; если данных нет
++    или разность времён не положительна — значения нет."""
++    c = SeismicEvent.__table__.c
++
++    def speed(arrival):
++        dt = cast(func.extract("epoch", arrival), Numeric) - cast(func.extract("epoch", c.origin_time), Numeric)
++        dt = case((dt < -43200, dt + 86400), else_=dt)          # очаг до полуночи, вступление после
++        return case((dt > 0, c.r_km / dt))
++
++    vp = func.coalesce(c.ep_vp, speed(c.p_time))                # без округления — для отношения
++    vs = func.coalesce(c.ep_vs, speed(c.s_time))
++
++    def rounded(stored, computed):
++        return column_property(type_coerce(func.coalesce(stored, func.round(computed, 4)), Numeric))
++
++    return (rounded(c.ep_vp, speed(c.p_time)), rounded(c.ep_vs, speed(c.s_time)),
++            rounded(c.ep_vp_vs, vp / func.nullif(vs, 0)))
++
++
++SeismicEvent.ep_vp_calc, SeismicEvent.ep_vs_calc, SeismicEvent.ep_vp_vs_calc = _ep_columns()
++
++
+ class AuditLog(Base):
+     __tablename__ = "audit_logs"
+     id: Mapped[int] = mapped_column(primary_key=True)
+diff --git a/seismo/backend/app/services/exporter.py b/seismo/backend/app/services/exporter.py
+index 7cc0735..81938ea 100644
+--- a/seismo/backend/app/services/exporter.py
++++ b/seismo/backend/app/services/exporter.py
+@@ -19,7 +19,7 @@ COLS = [
+     ("Фаза", 7, None), ("Время ч:м:с", 13, "HH:MM:SS.0"),
+     ("Время в очаге", 14, "HH:MM:SS.0"), ("S-P", 9, "0.00"), ("R км", 9, "0.0"),
+     ("P", 12, "#,##0.00"), ("S", 12, "#,##0.00"), ("Mb", 7, "0.0"), ("ML", 7, "0.0"),
+-    ("Ep Vp", 8, "0.00"), ("Ep Vs", 8, "0.00"), ("Ep Vp/Vs", 10, "0.00"), ("Проверка", 40, None),
++    ("Ep Vp", 10, "0.0000"), ("Ep Vs", 10, "0.0000"), ("Ep Vp/Vs", 11, "0.0000"), ("Проверка", 40, None),
+ ]
+ NAVY, GREY, WARN = "1F3A5F", "EEF2F7", "FFF4CE"
+ thin = Side(style="thin", color="C9D1DC")
+@@ -33,7 +33,7 @@ def _num(v):
+ def _row(e: SeismicEvent) -> list:
+     return [e.station.code, e.event_date, e.p_phase, e.p_time, e.s_phase, e.s_time, e.origin_time,
+             _num(e.s_minus_p), _num(e.r_km), _num(e.amp_p), _num(e.amp_s), _num(e.mb), _num(e.ml),
+-            _num(e.ep_vp), _num(e.ep_vs), _num(e.ep_vp_vs),
++            _num(e.ep_vp_calc), _num(e.ep_vs_calc), _num(e.ep_vp_vs_calc),
+             "; ".join(reason_text(r) for r in e.review_reasons) if e.needs_review else None]
+ 
+ 
+diff --git a/seismo/backend/app/services/queries.py b/seismo/backend/app/services/queries.py
+index 4f301a4..a51456d 100644
+--- a/seismo/backend/app/services/queries.py
++++ b/seismo/backend/app/services/queries.py
+@@ -15,8 +15,8 @@ SORTABLE = {
+     "station": Station.code, "date": SeismicEvent.event_date, "p_time": SeismicEvent.p_time,
+     "s_time": SeismicEvent.s_time, "origin_time": SeismicEvent.origin_time, "s_minus_p": SeismicEvent.s_minus_p,
+     "r_km": SeismicEvent.r_km, "amp_p": SeismicEvent.amp_p, "amp_s": SeismicEvent.amp_s, "mb": SeismicEvent.mb,
+-    "ml": SeismicEvent.ml, "ep_vp": SeismicEvent.ep_vp, "ep_vs": SeismicEvent.ep_vs,
+-    "ep_vp_vs": SeismicEvent.ep_vp_vs, "no": SeismicEvent.source_no,
++    "ml": SeismicEvent.ml, "ep_vp": SeismicEvent.ep_vp_calc, "ep_vs": SeismicEvent.ep_vs_calc,
++    "ep_vp_vs": SeismicEvent.ep_vp_vs_calc, "no": SeismicEvent.source_no,
+ }
+ 
+ 
+@@ -83,7 +83,8 @@ def apply_filters(stmt: Select, f: EventFilter) -> Select:
+ def to_event_out(e: SeismicEvent) -> dict:
+     d = {c: getattr(e, c) for c in (
+         "id", "source_no", "event_date", "p_phase", "p_time", "s_phase", "s_time", "origin_time", "s_minus_p",
+-        "r_km", "amp_p", "amp_s", "mb", "ml", "ep_vp", "ep_vs", "ep_vp_vs", "needs_review", "review_reasons",
++        "r_km", "amp_p", "amp_s", "mb", "ml", "needs_review", "review_reasons",
+         "review_comment")}
++    d["ep_vp"], d["ep_vs"], d["ep_vp_vs"] = e.ep_vp_calc, e.ep_vs_calc, e.ep_vp_vs_calc
+     d["station_code"], d["station_name"] = e.station.code, e.station.name
+     return d
+diff --git a/seismo/backend/tests/test_ep_speeds.py b/seismo/backend/tests/test_ep_speeds.py
+new file mode 100644
+index 0000000..5746458
+--- /dev/null
++++ b/seismo/backend/tests/test_ep_speeds.py
+@@ -0,0 +1,73 @@
++"""Расчётные скорости: Ep Vp = R/(P−очаг), Ep Vs = R/(S−очаг), Ep Vp/Vs = Ep Vp/Ep Vs."""
++import io
++from datetime import date, time
++from decimal import Decimal as D
++
++import openpyxl
++import pytest
++
++from app.db import SessionLocal
++from app.models import SeismicEvent
++
++
++@pytest.fixture()
++def add(admin):
++    sid = admin.post("/api/stations", json={"code": "SKHM"}).json()["id"]
++
++    def _add(n, **kw):
++        with SessionLocal() as db:
++            e = SeismicEvent(station_id=sid, event_date=date(2026, 3, 23), record_hash=f"h{n}", **kw)
++            db.add(e)
++            db.commit()
++            return e.id
++    return _add
++
++
++ROW = dict(p_time=time(23, 43, 59, 300000), s_time=time(23, 44, 13, 400000), origin_time=time(23, 43, 40), r_km=D("104.9"))
++
++
++def speeds(admin, i):
++    d = admin.get(f"/api/events/{i}").json()
++    return [None if d[k] is None else D(str(d[k])) for k in ("ep_vp", "ep_vs", "ep_vp_vs")]
++
++
++def test_formulas_from_customer(admin, add):
++    i = add(1, **ROW)
++    assert speeds(admin, i) == [D("5.4352"), D("3.1407"), D("1.7306")]   # 104.9/19.3, 104.9/33.4, 33.4/19.3
++    with SessionLocal() as db:
++        e = db.get(SeismicEvent, i)
++        assert e.ep_vp is None and e.ep_vs is None and e.ep_vp_vs is None   # в таблице ничего не записано
++
++
++def test_midnight_missing_and_bad_data(admin, add):
++    night = add(2, origin_time=time(23, 59, 50), p_time=time(0, 0, 10), s_time=time(0, 0, 30), r_km=D("100"))
++    assert speeds(admin, night) == [D("5.0000"), D("2.5000"), D("2.0000")]
++    assert speeds(admin, add(3, **{**ROW, "r_km": None})) == [None, None, None]
++    assert speeds(admin, add(4, **{**ROW, "origin_time": None})) == [None, None, None]
++    no_s = speeds(admin, add(5, **{**ROW, "s_time": None}))
++    assert no_s == [D("5.4352"), None, None]
++    assert speeds(admin, add(6, **{**ROW, "p_time": time(23, 43, 40)})) [0] is None      # деление на ноль
++    assert speeds(admin, add(7, **{**ROW, "p_time": time(23, 43, 30)})) [0] is None      # P раньше очага
++
++
++def test_bulletin_value_wins_and_edit_recalculates(admin, add):
++    own = add(8, ep_vp=D("6.1"), **ROW)
++    vp, vs, ratio = speeds(admin, own)
++    assert vp == D("6.1") and vs == D("3.1407") and ratio == D("1.9422")   # 6.1 / (104.9/33.4)
++
++    i = add(9, **ROW)
++    r = admin.patch(f"/api/events/{i}", json={"r_km": "193"})
++    assert r.status_code == 200 and D(str(r.json()["ep_vp"])) == D("10")    # 193/19.3 — пересчитано сразу
++    r = admin.patch(f"/api/events/{i}", json={"origin_time": "23:43:39.3"})
++    assert D(str(r.json()["ep_vp"])) == D("9.65")                           # 193/20.0
++
++
++def test_table_sort_report_and_excel(admin, add):
++    add(10, **ROW)
++    add(11, **{**ROW, "r_km": D("193")})
++    items = admin.get("/api/events?sort=ep_vp&order=desc").json()["items"]
++    assert [D(str(x["ep_vp"])) for x in items] == [D("10"), D("5.4352")]
++    x = admin.get("/api/events/export.xlsx?stations=SKHM")
++    ws = openpyxl.load_workbook(io.BytesIO(x.content)).worksheets[0]
++    values = {c.value for row in ws.iter_rows() for c in row}
++    assert {5.4352, 3.1407, 1.7306} <= values
+diff --git a/seismo/backend/tests/test_multisheet.py b/seismo/backend/tests/test_multisheet.py
+index 38636ea..f16b295 100644
+--- a/seismo/backend/tests/test_multisheet.py
++++ b/seismo/backend/tests/test_multisheet.py
+@@ -54,7 +54,7 @@ def test_august_report_works(admin):
+     rep = admin.get("/api/reports", params={"date_from": "2026-08-01", "date_to": "2026-08-31", "stations": "KOYT"}).json()
+     assert rep["total"] == 147 and rep["message"] is None   # ровно строки листа avgust
+     ev = rep["events"][0]
+-    assert ev["event_date"] == "2026-08-01" and ev["s_minus_p"] == 10.2 and ev["mb"] == 2.1 and ev["ep_vp_vs"] is None
++    assert ev["event_date"] == "2026-08-01" and ev["s_minus_p"] == 10.2 and ev["mb"] == 2.1 and ev["ep_vp_vs"] == 1.7357   # в бюллетене колонки нет — расчётное
+ 
+ 
+ def test_no_garbage_in_ep_columns_and_flags_not_noisy(admin):
+diff --git a/seismo/backend/tests/test_terakli.py b/seismo/backend/tests/test_terakli.py
+index 953c868..89daa7d 100644
+--- a/seismo/backend/tests/test_terakli.py
++++ b/seismo/backend/tests/test_terakli.py
+@@ -55,7 +55,7 @@ def test_velocities_for_vp_vs_headers_and_null_for_first_sheets(admin):
+     assert abs(may["ep_vp_vs"] - 1.7515432) < 1e-6 and may["ep_vp"] is not None and may["ep_vs"] is not None
+     jan = admin.get("/api/events", params={"stations": "TRKL", "date_from": "2026-01-01", "date_to": "2026-01-01",
+                                            "sort": "p_time", "order": "asc"}).json()["items"][0]
+-    assert jan["ep_vp_vs"] is None and jan["s_minus_p"] == 45.5 and jan["r_km"] == 435
++    assert jan["ep_vp_vs"] is not None and jan["s_minus_p"] == 45.5 and jan["r_km"] == 435   # Ep — расчётное: в листе колонки нет
+     assert not any(x.startswith("missing:") for x in jan["review_reasons"])   # отсутствие колонок не помечает строки
+ 
+ 
+diff --git a/seismo/frontend/src/components/EventDialog.tsx b/seismo/frontend/src/components/EventDialog.tsx
+index 76b6705..53d2e08 100644
+--- a/seismo/frontend/src/components/EventDialog.tsx
++++ b/seismo/frontend/src/components/EventDialog.tsx
+@@ -18,8 +18,8 @@ const FIELDS: { k: keyof EventDetail; kind: Kind; digits?: number }[] = [
+   { k: "s_minus_p", kind: "num", digits: 2 }, { k: "r_km", kind: "num", digits: 1 },
+   { k: "amp_p", kind: "num", digits: 2 }, { k: "amp_s", kind: "num", digits: 2 },
+   { k: "mb", kind: "num", digits: 1 }, { k: "ml", kind: "num", digits: 1 },
+-  { k: "ep_vp", kind: "num", digits: 2 }, { k: "ep_vs", kind: "num", digits: 2 },
+-  { k: "ep_vp_vs", kind: "num", digits: 2 },
++  { k: "ep_vp", kind: "num", digits: 4 }, { k: "ep_vs", kind: "num", digits: 4 },
++  { k: "ep_vp_vs", kind: "num", digits: 4 },
+ ];
+ const fieldLabel = (k: string): string => {
+   const key = `field.${k}` as Key;
+diff --git a/seismo/frontend/src/components/EventsTable.tsx b/seismo/frontend/src/components/EventsTable.tsx
+index c19bc60..a8f697c 100644
+--- a/seismo/frontend/src/components/EventsTable.tsx
++++ b/seismo/frontend/src/components/EventsTable.tsx
+@@ -63,9 +63,9 @@ export function EventsTable({ events, sort, order, onSort, onRowClick, hideStati
+             <TD className="text-right">{fmtNum(e.amp_s, 2)}</TD>
+             <TD className="text-right font-medium">{fmtNum(e.mb, 1)}</TD>
+             <TD className="text-right font-medium">{fmtNum(e.ml, 1)}</TD>
+-            <TD className="text-right">{fmtNum(e.ep_vp, 2)}</TD>
+-            <TD className="text-right">{fmtNum(e.ep_vs, 2)}</TD>
+-            <TD className="text-right">{fmtNum(e.ep_vp_vs, 2)}</TD>
++            <TD className="text-right">{fmtNum(e.ep_vp, 4)}</TD>
++            <TD className="text-right">{fmtNum(e.ep_vs, 4)}</TD>
++            <TD className="text-right">{fmtNum(e.ep_vp_vs, 4)}</TD>
+           </TR>
+         ))}
+       </TBody>

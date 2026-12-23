@@ -63,9 +63,9 @@ export function EventsTable({ events, sort, order, onSort, onRowClick, hideStati
             <TD className="text-right">{fmtNum(e.amp_s, 2)}</TD>
             <TD className="text-right font-medium">{fmtNum(e.mb, 1)}</TD>
             <TD className="text-right font-medium">{fmtNum(e.ml, 1)}</TD>
-            <TD className="text-right">{fmtNum(e.ep_vp, 2)}</TD>
-            <TD className="text-right">{fmtNum(e.ep_vs, 2)}</TD>
-            <TD className="text-right">{fmtNum(e.ep_vp_vs, 2)}</TD>
+            <TD className="text-right">{fmtNum(e.ep_vp, 4)}</TD>
+            <TD className="text-right">{fmtNum(e.ep_vs, 4)}</TD>
+            <TD className="text-right">{fmtNum(e.ep_vp_vs, 4)}</TD>
           </TR>
         ))}
       </TBody>

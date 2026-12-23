@@ -18,8 +18,8 @@ const FIELDS: { k: keyof EventDetail; kind: Kind; digits?: number }[] = [
   { k: "s_minus_p", kind: "num", digits: 2 }, { k: "r_km", kind: "num", digits: 1 },
   { k: "amp_p", kind: "num", digits: 2 }, { k: "amp_s", kind: "num", digits: 2 },
   { k: "mb", kind: "num", digits: 1 }, { k: "ml", kind: "num", digits: 1 },
-  { k: "ep_vp", kind: "num", digits: 2 }, { k: "ep_vs", kind: "num", digits: 2 },
-  { k: "ep_vp_vs", kind: "num", digits: 2 },
+  { k: "ep_vp", kind: "num", digits: 4 }, { k: "ep_vs", kind: "num", digits: 4 },
+  { k: "ep_vp_vs", kind: "num", digits: 4 },
 ];
 const fieldLabel = (k: string): string => {
   const key = `field.${k}` as Key;

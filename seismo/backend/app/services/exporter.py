@@ -19,7 +19,7 @@ COLS = [
     ("Фаза", 7, None), ("Время ч:м:с", 13, "HH:MM:SS.0"),
     ("Время в очаге", 14, "HH:MM:SS.0"), ("S-P", 9, "0.00"), ("R км", 9, "0.0"),
     ("P", 12, "#,##0.00"), ("S", 12, "#,##0.00"), ("Mb", 7, "0.0"), ("ML", 7, "0.0"),
-    ("Ep Vp", 8, "0.00"), ("Ep Vs", 8, "0.00"), ("Ep Vp/Vs", 10, "0.00"), ("Проверка", 40, None),
+    ("Ep Vp", 10, "0.0000"), ("Ep Vs", 10, "0.0000"), ("Ep Vp/Vs", 11, "0.0000"), ("Проверка", 40, None),
 ]
 NAVY, GREY, WARN = "1F3A5F", "EEF2F7", "FFF4CE"
 thin = Side(style="thin", color="C9D1DC")
@@ -33,7 +33,7 @@ def _num(v):
 def _row(e: SeismicEvent) -> list:
     return [e.station.code, e.event_date, e.p_phase, e.p_time, e.s_phase, e.s_time, e.origin_time,
             _num(e.s_minus_p), _num(e.r_km), _num(e.amp_p), _num(e.amp_s), _num(e.mb), _num(e.ml),
-            _num(e.ep_vp), _num(e.ep_vs), _num(e.ep_vp_vs),
+            _num(e.ep_vp_calc), _num(e.ep_vs_calc), _num(e.ep_vp_vs_calc),
             "; ".join(reason_text(r) for r in e.review_reasons) if e.needs_review else None]
 
 
